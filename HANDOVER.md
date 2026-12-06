@@ -133,6 +133,7 @@ orders.list/listByUser/get/usesProduct/countByUser/create/update
   - `accountForCheckout` (`auth.js`): the signed-in customer; else the account with that phone (created if missing, with `passwordHash: ''`). A password at checkout is set on a new or password-less account and signs the customer in. Existing accounts with a password are linked but never signed in. The admin's phone is never linked.
   - `placedAsGuest` is false only for `signed-in`, `created` (with password) and `claimed`. **`ownsOrder(user, order)` requires `!placedAsGuest`**, so taking over an account by phone number (or typing someone's number at checkout) never reveals that account's guest orders.
 - **Payment:** `POST /api/orders/:id/pay` verifies the Razorpay HMAC signature, then marks the order `paid` + `confirmed`. The order page offers "Pay now" again if the customer abandoned the payment.
+- **Parcel (`order.package`):** for now every order gets one standard parcel: the default box from `SHIP_BOX_*_CM`, weighing packaging + one item (`standardParcel()` in `app.js`). Working it out from product weights and sizes (`parcelFor`) is commented out for later.
 - **Order access:** the token (constant-time compare), the owning account (`ownsOrder`), or the admin. Anyone else gets a 404, never a 403. Anyone else gets a 404, never a 403.
 - **Cancel (admin):** cancels on Shiprocket if a shipment exists. A cancelled order can't be reopened.
 - **Product delete:** if the product appears in any order, it is archived (`active:false`) instead of deleted.

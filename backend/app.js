@@ -54,20 +54,27 @@ const publicOrder = (o) => ({
   razorpay: null
 });
 
-// Parcel weight and size for the courier: item weights + packaging, in the largest item's box.
-function parcelFor(lines, productsById) {
+// Parcel weight and size for the courier. Turned off for now: every order uses one standard parcel
+// (the default box from config.shipping, packaging + one item's weight). Shiprocket re-weighs at pickup.
+const standardParcel = () => {
   const s = config.shipping;
-  let grams = s.packagingGrams;
-  const box = { ...s.defaultBox };
-  for (const l of lines) {
-    const p = productsById.get(l.id) || {};
-    grams += (p.weightGrams || s.defaultItemGrams) * l.qty;
-    if (p.lengthCm) box.lengthCm = Math.max(box.lengthCm, p.lengthCm);
-    if (p.breadthCm) box.breadthCm = Math.max(box.breadthCm, p.breadthCm);
-    if (p.heightCm) box.heightCm = Math.max(box.heightCm, p.heightCm);
-  }
-  return { weightKg: Math.round(grams) / 1000, ...box };
-}
+  return { weightKg: (s.packagingGrams + s.defaultItemGrams) / 1000, ...s.defaultBox };
+};
+// Worked out the parcel from the products' weights and sizes (item weights + packaging, in the
+// largest item's box):
+// function parcelFor(lines, productsById) {
+//   const s = config.shipping;
+//   let grams = s.packagingGrams;
+//   const box = { ...s.defaultBox };
+//   for (const l of lines) {
+//     const p = productsById.get(l.id) || {};
+//     grams += (p.weightGrams || s.defaultItemGrams) * l.qty;
+//     if (p.lengthCm) box.lengthCm = Math.max(box.lengthCm, p.lengthCm);
+//     if (p.breadthCm) box.breadthCm = Math.max(box.breadthCm, p.breadthCm);
+//     if (p.heightCm) box.heightCm = Math.max(box.heightCm, p.heightCm);
+//   }
+//   return { weightKg: Math.round(grams) / 1000, ...box };
+// }
 
 function newOrderId() {
   // The date part is the Indian date (the server's own clock may be in UTC).
@@ -194,7 +201,7 @@ export function createApp(db, siteStore, settingsStore = createSettingsStore(db)
       }),
       // No coupons or shipping charges; the discount/shipping fields stay for older orders.
       subtotal: q.total, discount: 0, coupon: null, shipping: 0, total: q.total,
-      package: parcelFor(q.lines, byId),
+      package: standardParcel(), // was parcelFor(q.lines, byId)
       history: [{ at: now, status: 'pending', note: 'Order placed' }]
     };
 

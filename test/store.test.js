@@ -101,7 +101,8 @@ test('POST /api/orders: guests check out, prices come from the server, order loo
   assert.deepEqual(saved.customer, { ...customer, phone: '9876543210', address2: '', country: 'India', notes: '' });
   assert.equal(saved.shippingAddress, null);
   assert.deepEqual(saved.items[0], { id: 'AR-001', sku: 'AR-001', name: 'Five Mukhi Nepal Rudraksha', hsn: '', price: 1499, qty: 2, total: 2998, weightGrams: 8.2 });
-  assert.equal(saved.package.weightKg, Math.round(8.2 * 2 + config.shipping.packagingGrams) / 1000);
+  // Parcel size from product weights is off for now: every order gets the standard parcel.
+  assert.deepEqual(saved.package, { weightKg: (config.shipping.packagingGrams + config.shipping.defaultItemGrams) / 1000, ...config.shipping.defaultBox });
   assert.deepEqual(saved.shipment.awb, null);
   // Times are Indian Standard Time, and the order ID carries the Indian date.
   assert.match(saved.createdAt, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}\+05:30$/);
