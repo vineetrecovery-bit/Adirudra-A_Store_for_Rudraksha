@@ -1,7 +1,7 @@
 // Product detail page: product.html?id=AR-001
 (function () {
   'use strict';
-  const { byId, Cart, money, esc, $, visual, productCard, toast, whatsappLink, wishButton, requireSignIn } = Store;
+  const { byId, Cart, money, esc, $, visual, productCard, toast, whatsappLink, wishButton } = Store;
   // Editable text from Admin > Website; data-site lets the live preview update it in place.
   const T = (key, vars) => (window.Site ? Site.t(`pages.${key}`, vars) : '');
   const txt = (tag, key, attrs = '') => `<${tag} data-site="pages.${key}"${attrs}>${esc(T(key))}</${tag}>`;
@@ -20,7 +20,6 @@
     document.title = `${p.name} — Adirudra`;
     $('#crumb').textContent = p.name;
     const inCart = Cart.qtyOf(p.id);
-    const freeOver = Store.CONFIG.freeShippingOver;
 
     // Photos and videos: one large view plus thumbnails when there's more than one.
     const media = p.media || [];
@@ -42,7 +41,7 @@
         <p class="kicker">${esc(p.type)} · ${esc(p.origin)}</p>
         <h1>${esc(p.name)}</h1>
         <p class="pdp__price">${money(p.price)}</p>
-        <p class="pdp__tax">${txt('span', 'product.taxNote')} · ${p.price >= freeOver ? 'Free shipping' : `Free shipping over ${money(freeOver)}`}</p>
+        <p class="pdp__tax">${txt('span', 'product.taxNote')}</p>
         <p class="pdp__desc">${esc(p.description)}</p>
         <dl class="specs">
           <div><dt>Mukhi</dt><dd>${esc(p.mukhi)}</dd></div>
@@ -52,17 +51,16 @@
           <div><dt>Rarity</dt><dd>${esc(p.rarity)}</dd></div>
           <div><dt>Verification ID</dt><dd>${esc(p.verification)}</dd></div>
         </dl>
-        ${p.inStock ? `<div class="buy-row">
+        <div class="buy-row">
           <div class="qty" role="group" aria-label="Quantity">
             <button type="button" data-step="-1" aria-label="Decrease quantity">−</button>
-            <input id="qty" type="number" min="1" max="${p.maxQty}" value="1" aria-label="Quantity">
+            <input id="qty" type="number" min="1" value="1" aria-label="Quantity">
             <button type="button" data-step="1" aria-label="Increase quantity">+</button>
           </div>
           <button class="button button--dark" type="button" id="addBtn">Add to cart</button>
           <button class="button button--outline" type="button" id="buyBtn">Buy now</button>
           ${wishButton(p, 'wish-btn--lg')}
         </div>
-        ${p.maxQty <= 3 ? `<p style="font-size:12px;color:var(--danger);margin:-10px 0 14px">Only ${p.maxQty} left in stock.</p>` : ''}` : `<div class="buy-row"><button class="button button--dark" type="button" disabled>Sold out</button><a class="button button--outline" href="${whatsappLink(`Namaste, please let me know when ${p.name} (${p.id}) is back in stock.`)}" target="_blank" rel="noopener">Notify me on WhatsApp</a>${wishButton(p, 'wish-btn--lg')}</div>`}
         <p class="muted" id="inCartNote" style="font-size:12px;margin-bottom:20px"${inCart ? '' : ' hidden'}>${inCart} already in your cart.</p>
         <div class="assurance">
           <div><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6l-8-3Z"/><path d="m9 12 2 2 4-4"/></svg>${txt('span', p.certified ? 'product.certified' : 'product.inspected')}</div>
@@ -77,7 +75,7 @@
     if (related.length) $('#related').innerHTML = related.map(productCard).join('');
     else $('#relatedSection').hidden = true;
 
-    // Thumbnail click: show that photo/video in the large view (works for sold-out items too).
+    // Thumbnail click: show that photo/video in the large view.
     $('#pdp').addEventListener('click', (e) => {
       const thumb = e.target.closest('[data-media]'); if (!thumb) return;
       const visual = $('#pdpVisual');
@@ -86,9 +84,8 @@
       $('#pdp').querySelectorAll('[data-media]').forEach((b) => b.toggleAttribute('aria-current', b === thumb));
     });
 
-    if (!p.inStock) return;
     const qtyInput = $('#qty');
-    const clampQty = () => { qtyInput.value = Math.max(1, Math.min(p.maxQty, parseInt(qtyInput.value, 10) || 1)); };
+    const clampQty = () => { qtyInput.value = Math.max(1, parseInt(qtyInput.value, 10) || 1); };
     $('#pdp').addEventListener('click', (e) => {
       const step = e.target.closest('[data-step]');
       if (step) { qtyInput.value = (parseInt(qtyInput.value, 10) || 1) + Number(step.dataset.step); clampQty(); }
@@ -96,15 +93,13 @@
     qtyInput.addEventListener('change', clampQty);
     const addToCart = () => {
       clampQty();
-      const before = Cart.qtyOf(p.id);
       const n = Cart.add(p.id, Number(qtyInput.value));
       const note = $('#inCartNote'); note.hidden = false; note.textContent = `${n} in your cart.`;
-      return n > before;
     };
     $('#addBtn').addEventListener('click', () => {
-      if (!requireSignIn()) return;
-      toast(addToCart() ? `${p.name} added to cart` : `You already have the maximum available of ${p.name}.`);
+      addToCart();
+      toast(`${p.name} added to cart`);
     });
-    $('#buyBtn').addEventListener('click', () => { if (!requireSignIn()) return; addToCart(); location.href = 'checkout.html'; });
+    $('#buyBtn').addEventListener('click', () => { addToCart(); location.href = 'checkout.html'; });
   });
 })();

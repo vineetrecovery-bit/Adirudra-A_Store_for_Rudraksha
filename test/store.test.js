@@ -39,7 +39,6 @@ before(async () => {
   base = `http://127.0.0.1:${server.address().port}`;
 });
 after(async () => { server.close(); await db.close(); await rm(dataDir, { recursive: true, force: true }); });
-const stockOf = async (id) => (await db.products.get(id)).stock;
 
 const call = async (p, { method = 'GET', body, cookie } = {}) => {
   const res = await fetch(base + p, { method, headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(cookie ? { Cookie: cookie } : {}) }, body: body ? JSON.stringify(body) : undefined });
@@ -47,34 +46,25 @@ const call = async (p, { method = 'GET', body, cookie } = {}) => {
 };
 
 const cookieOf = (r) => r.headers.get('set-cookie').split(';')[0];
-let customerCookie;
-const customerSession = async () => {
-  if (!customerCookie) {
-    const r = await call('/api/auth/signup', { method: 'POST', body: { name: 'Asha Verma', phone: customer.phone, password: 'asha-secret-1' } });
-    customerCookie = cookieOf(r);
-  }
-  return customerCookie;
-};
 const adminLogin = (password = 'test-password') => call('/api/auth/login', { method: 'POST', body: { phone: '9000000001', password } });
 
 // ---------- Unit ----------
-test('pricing: percent coupon, free shipping threshold, COD fee', () => {
-  const getProduct = (id) => ({ A: { id: 'A', name: 'A', price: 500, stock: 5 } })[id];
-  const q = quote([{ id: 'A', qty: 2 }], { coupon: 'adirudra10', payment: 'cod', getProduct });
-  assert.equal(q.subtotal, 1000);
-  assert.equal(q.discount, 100);
-  assert.equal(q.shipping, config.shop.shippingFee); // 900 is under ₹999
-  assert.equal(q.codFee, config.shop.codFee);
-  assert.equal(q.total, 900 + config.shop.shippingFee + config.shop.codFee);
+test('pricing: the total is price × quantity, with no coupons, shipping or fees', () => {
+  const getProduct = (id) => ({ A: { id: 'A', name: 'A', price: 500 }, B: { id: 'B', name: 'B', price: 120, active: false } })[id];
+  const q = quote([{ id: 'A', qty: 2 }, { id: 'A', qty: 1, coupon: 'X' }], { getProduct });
+  assert.deepEqual(q.lines.map((l) => [l.id, l.qty, l.total]), [['A', 3, 1500]]);
+  assert.equal(q.total, 1500);
+  for (const k of ['subtotal', 'discount', 'shipping', 'coupon', 'codFee']) assert.equal(q[k], undefined, k);
 });
 
-test('pricing: coupon minimum and stock limits', () => {
-  const getProduct = (id) => ({ A: { id: 'A', name: 'A', price: 500, stock: 2 } })[id];
-  const q = quote([{ id: 'A', qty: 5 }, { id: 'nope', qty: 1 }], { coupon: 'WELCOME200', getProduct });
-  assert.equal(q.lines[0].qty, 2);
+test('pricing: no per-product quantity limit; unknown or hidden products are dropped or rejected', () => {
+  const getProduct = (id) => ({ A: { id: 'A', name: 'A', price: 500 }, B: { id: 'B', name: 'B', price: 120, active: false } })[id];
+  const q = quote([{ id: 'A', qty: 40 }, { id: 'nope', qty: 1 }, { id: 'B', qty: 1 }], { getProduct });
+  assert.equal(q.lines[0].qty, 40);
   assert.equal(q.issues.length, 2);
-  assert.match(q.couponError, /more to use this code/);
-  assert.throws(() => quote([{ id: 'A', qty: 5 }], { getProduct, strict: true }), /Only 2/);
+  assert.equal(quote([{ id: 'A', qty: 40 }], { getProduct, strict: true }).total, 20000);
+  assert.throws(() => quote([{ id: 'B', qty: 1 }], { getProduct, strict: true }), /no longer available/);
+  assert.throws(() => quote([{ id: 'A', qty: 1e9 }], { getProduct, strict: true }), /Invalid cart item/);
 });
 
 test('validation: normalises Indian phone numbers and rejects bad PIN', () => {
@@ -83,25 +73,30 @@ test('validation: normalises Indian phone numbers and rejects bad PIN', () => {
 });
 
 // ---------- API ----------
-test('GET /api/products hides stock counts and internal fields', async () => {
+test('GET /api/products hides internal fields and has no stock information', async () => {
   const r = await call('/api/products');
   assert.equal(r.status, 200);
   assert.equal(r.body.length, 14);
-  assert.equal(r.body[0].stock, undefined);
-  assert.equal(typeof r.body[0].inStock, 'boolean');
+  for (const k of ['stock', 'inStock', 'maxQty', 'sku', 'hsnCode']) assert.equal(r.body[0][k], undefined, k);
+  assert.equal((await call('/api/config')).body.maxQtyPerItem, undefined);
 });
 
-test('POST /api/orders prices on the server, reserves stock and protects order lookup', async () => {
-  const before = await stockOf('AR-001');
-  const cookie = await customerSession();
-  const r = await call('/api/orders', { method: 'POST', cookie, body: { items: [{ id: 'AR-001', qty: 2, price: 1 }], payment: 'cod', customer } });
+test('POST /api/orders: guests check out, prices come from the server, order lookup needs the token', async () => {
+  const r = await call('/api/orders', { method: 'POST', body: { items: [{ id: 'AR-001', qty: 2, price: 1 }], payment: 'cod', customer } });
   assert.equal(r.status, 201);
-  assert.equal(r.body.total, 1499 * 2 + config.shop.codFee); // client-sent price ignored
-  assert.equal(await stockOf('AR-001'), before - 2);
+  assert.equal(r.body.total, 1499 * 2); // client-sent price and payment method ignored
+  assert.equal(r.body.razorpay, null); // Razorpay keys aren't set in tests
+  assert.equal(r.body.account, 'created-guest'); // a customer account was made from the phone and email
 
   // Stored with everything the courier needs: customer, address, SKUs and the parcel.
   const saved = await db.orders.get(r.body.id);
-  assert.equal(saved.userId, (await db.users.byPhone('9876543210')).id);
+  assert.equal(saved.payment, 'upi');
+  assert.equal(saved.status, 'pending');
+  assert.equal(saved.paymentStatus, 'unpaid');
+  const account = await db.users.byPhone('9876543210');
+  assert.deepEqual([account.role, account.name, account.email, account.passwordHash], ['user', 'Asha Verma', 'asha@example.com', '']);
+  assert.equal(saved.userId, account.id);
+  assert.equal(saved.placedAsGuest, true);
   assert.deepEqual(saved.customer, { ...customer, phone: '9876543210', address2: '', country: 'India', notes: '' });
   assert.equal(saved.shippingAddress, null);
   assert.deepEqual(saved.items[0], { id: 'AR-001', sku: 'AR-001', name: 'Five Mukhi Nepal Rudraksha', hsn: '', price: 1499, qty: 2, total: 2998, weightGrams: 8.2 });
@@ -117,20 +112,23 @@ test('POST /api/orders prices on the server, reserves stock and protects order l
   assert.equal((await call(`/api/orders/${r.body.id}?token=wrong`)).status, 404);
   const ok = await call(`/api/orders/${r.body.id}?token=${r.body.token}`);
   assert.equal(ok.status, 200);
-  assert.equal(ok.body.status, 'confirmed');
+  assert.equal(ok.body.status, 'pending');
   assert.equal(ok.body.token, undefined);
+  // The admin can open any order without its token.
+  assert.equal((await call(`/api/orders/${r.body.id}`, { cookie: cookieOf(await adminLogin()) })).status, 200);
 });
 
-test('POST /api/orders rejects invalid customer details and overselling', async () => {
-  const cookie = await customerSession();
-  const bad = await call('/api/orders', { method: 'POST', cookie, body: { items: [{ id: 'AR-002', qty: 1 }], payment: 'cod', customer: { ...customer, phone: '123' } } });
+test('POST /api/orders rejects invalid customer details, unknown products and nonsense quantities', async () => {
+  const bad = await call('/api/orders', { method: 'POST', body: { items: [{ id: 'AR-002', qty: 1 }], customer: { ...customer, phone: '123' } } });
   assert.equal(bad.status, 400);
   assert.ok(bad.body.fields.phone);
-  const over = await call('/api/orders', { method: 'POST', cookie, body: { items: [{ id: 'AR-002', qty: 999 }], payment: 'cod', customer } });
-  assert.equal(over.status, 409);
+  assert.equal((await call('/api/orders', { method: 'POST', body: { items: [{ id: 'AR-999', qty: 1 }], customer } })).status, 409);
+  assert.equal((await call('/api/orders', { method: 'POST', body: { items: [{ id: 'AR-002', qty: 1e9 }], customer } })).status, 400);
+  assert.equal((await call('/api/orders', { method: 'POST', body: { items: [{ id: 'AR-002', qty: 0 }], customer } })).status, 400);
+  assert.equal((await call('/api/orders', { method: 'POST', body: { items: [], customer } })).status, 400);
 });
 
-test('admin: requires login, updates orders, cancel restocks', async () => {
+test('admin: requires login, updates orders, cancelled orders stay cancelled', async () => {
   assert.equal((await call('/api/admin/orders')).status, 401);
   assert.equal((await adminLogin('nope')).status, 401);
   const login = await adminLogin();
@@ -142,14 +140,12 @@ test('admin: requires login, updates orders, cancel restocks', async () => {
   const order = orders.body[0];
   assert.equal(order.token, undefined);
 
-  const stock = await stockOf('AR-001');
-  const shipped = await call(`/api/admin/orders/${order.id}`, { method: 'PATCH', cookie, body: { status: 'shipped', note: 'AWB 123' } });
-  assert.equal(shipped.body.status, 'shipped');
+  const paid = await call(`/api/admin/orders/${order.id}`, { method: 'PATCH', cookie, body: { status: 'confirmed', paymentStatus: 'paid', note: 'Paid by link' } });
+  assert.equal(paid.body.status, 'confirmed');
+  assert.equal(paid.body.paymentStatus, 'paid');
+  assert.equal(paid.body.token, undefined);
+  assert.equal((await call(`/api/admin/orders/${order.id}`, { method: 'PATCH', cookie, body: { paymentStatus: 'cod' } })).status, 400);
   await call(`/api/admin/orders/${order.id}`, { method: 'PATCH', cookie, body: { status: 'cancelled' } });
-  assert.equal(await stockOf('AR-001'), stock + 2);
-  // Saving the cancelled order again doesn't restock twice.
-  await call(`/api/admin/orders/${order.id}`, { method: 'PATCH', cookie, body: { status: 'cancelled', note: 'again' } });
-  assert.equal(await stockOf('AR-001'), stock + 2);
   const reopen = await call(`/api/admin/orders/${order.id}`, { method: 'PATCH', cookie, body: { status: 'confirmed' } });
   assert.equal(reopen.status, 400);
 });
@@ -161,6 +157,7 @@ test('admin: create, edit and delete products with validation', async () => {
   const created = await call('/api/admin/products', { method: 'POST', cookie, body: { name: 'Ten Mukhi Nepal Rudraksha', price: 9500, stock: 3, type: 'Loose Bead', mukhi: 10, origin: 'Nepal', rarity: 'Rare' } });
   assert.equal(created.status, 201);
   assert.equal(created.body.id, 'AR-015');
+  assert.equal(created.body.stock, undefined); // no inventory: a stock count sent by the client is ignored
   const edited = await call(`/api/admin/products/${created.body.id}`, { method: 'PATCH', cookie, body: { price: 9900 } });
   assert.equal(edited.body.price, 9900);
   assert.equal((await call('/api/products/AR-015')).body.price, 9900);
@@ -280,56 +277,37 @@ test('products: shipping details (SKU, HSN, weight, size) are validated and save
   assert.equal((await db.products.get('AR-005')).sku, 'AR-005');
 });
 
-test('settings: admin edits fees, contact and coupons; pricing uses them at once', async () => {
+test('settings: admin edits the contact details; fees, coupons and limits are gone', async () => {
   assert.equal((await call('/api/admin/settings')).status, 401);
   const cookie = await adminCookie();
   const original = (await call('/api/admin/settings', { cookie })).body;
-  assert.equal(original.shippingFee, config.shop.shippingFee);
-  assert.ok(original.coupons.some((c) => c.code === 'ADIRUDRA10'));
+  assert.deepEqual(Object.keys(original).sort(), ['email', 'whatsappNumber']);
 
-  const next = {
-    ...original, freeShippingOver: 5000, shippingFee: 150, codFee: 0, maxQtyPerItem: 3, whatsappNumber: '98765 43210', email: 'Shop@Example.com',
-    coupons: [{ code: 'diwali25', type: 'percent', value: 25, min: '', label: '', active: true }, { code: 'PAUSED', type: 'flat', value: 100, min: 0, label: 'Paused', active: false }]
-  };
-  const saved = await call('/api/admin/settings', { method: 'PUT', body: next, cookie });
+  const saved = await call('/api/admin/settings', { method: 'PUT', cookie, body: {
+    whatsappNumber: '98765 43210', email: 'Shop@Example.com', shippingFee: 150, coupons: [{ code: 'OLD' }]
+  } });
   assert.equal(saved.status, 200);
-  assert.equal(saved.body.whatsappNumber, '919876543210');
-  assert.equal(saved.body.email, 'shop@example.com');
-  assert.equal(saved.body.coupons[0].code, 'DIWALI25');
-  assert.equal(saved.body.coupons[0].label, '25% off your order');
+  assert.deepEqual(saved.body, { whatsappNumber: '919876543210', email: 'shop@example.com' }); // old keys dropped
 
   const pub = (await call('/api/config')).body;
-  assert.equal(pub.shippingFee, 150);
   assert.equal(pub.whatsappNumber, '919876543210');
-  const q = (await call('/api/quote', { method: 'POST', body: { items: [{ id: 'AR-001', qty: 1 }], coupon: 'DIWALI25', payment: 'cod' } })).body;
-  assert.equal(q.shipping, 150);
-  assert.equal(q.codFee, 0);
-  assert.equal(q.discount, Math.round(q.subtotal * 0.25));
-  assert.equal((await call('/api/quote', { method: 'POST', body: { items: [{ id: 'AR-001', qty: 1 }], coupon: 'ADIRUDRA10' } })).body.couponError, 'That code is not valid.');
-  assert.equal((await call('/api/quote', { method: 'POST', body: { items: [{ id: 'AR-001', qty: 1 }], coupon: 'PAUSED' } })).body.couponError, 'That code is not valid.');
-  assert.equal((await db.settings.get('store')).shippingFee, 150);
+  for (const k of ['shippingFee', 'freeShippingOver', 'maxQtyPerItem', 'coupons']) assert.equal(pub[k], undefined, k);
+  assert.equal((await db.settings.get('store')).email, 'shop@example.com');
 
-  const bad = [
-    [{ shippingFee: -1 }, 'shippingFee'], [{ codFee: 'abc' }, 'codFee'], [{ email: 'not-an-email' }, 'email'], [{ whatsappNumber: '123' }, 'whatsappNumber'],
-    [{ coupons: [{ code: 'X', type: 'percent', value: 10 }] }, 'coupons.0.code'],
-    [{ coupons: [{ code: 'BIG', type: 'percent', value: 95 }] }, 'coupons.0.value'],
-    [{ coupons: [{ code: 'DUP', type: 'flat', value: 5 }, { code: 'dup', type: 'flat', value: 5 }] }, 'coupons.1.code']
-  ];
-  for (const [patch, field] of bad) {
-    const r = await call('/api/admin/settings', { method: 'PUT', body: { ...next, ...patch }, cookie });
+  for (const [patch, field] of [[{ email: 'not-an-email' }, 'email'], [{ whatsappNumber: '123' }, 'whatsappNumber']]) {
+    const r = await call('/api/admin/settings', { method: 'PUT', body: { ...original, ...patch }, cookie });
     assert.equal(r.status, 400, field);
     assert.equal(r.body.field, field);
   }
-
   assert.equal((await call('/api/admin/settings', { method: 'PUT', body: original, cookie })).status, 200);
-  assert.equal(config.shop.shippingFee, original.shippingFee);
+  assert.equal(config.shop.email, original.email);
 });
 
 test('site: page text, menu labels and link targets are editable and validated', async () => {
   const cookie = await adminCookie();
   const site = structuredClone(DEFAULTS);
   site.pages.cart.title = 'Your basket';
-  site.pages.checkout.codText = 'Pay at your door ({codFee}).';
+  site.pages.checkout.onlineText = 'Pay online, {name}.';
   site.nav.bracelets = '';
   site.featured.link = 'shop.html?type=Mala';
   const r = await call('/api/admin/site', { method: 'PUT', body: site, cookie });
@@ -338,7 +316,13 @@ test('site: page text, menu labels and link targets are editable and validated',
   assert.equal(r.body.site.nav.bracelets, '');
   const page = await (await fetch(base + '/cart.html')).text();
   assert.match(page, /"Your basket"/);
-  assert.match(page, /window\.SHOP=\{"freeShippingOver":\d+,"shippingFee":\d+,"codFee":\d+\}/);
+  assert.doesNotMatch(page, /window\.SHOP/);
+
+  // The removed shipping amounts can't be put back into text, but old saved defaults are upgraded.
+  const stale = structuredClone(site); stale.pages.cart.freeShippingNote = 'Free over {freeShippingOver}';
+  assert.equal((await call('/api/admin/site', { method: 'PUT', body: stale, cookie })).body.field, 'pages.cart.freeShippingNote');
+  const old = structuredClone(site); old.trust.items[1].text = 'On orders over {freeShippingOver}';
+  assert.equal((await call('/api/admin/site', { method: 'PUT', body: old, cookie })).body.site.trust.items[1].text, DEFAULTS.trust.items[1].text);
 
   const bad = structuredClone(site); bad.featured.link = 'javascript:alert(1)';
   assert.equal((await call('/api/admin/site', { method: 'PUT', body: bad, cookie })).body.field, 'featured.link');
@@ -399,19 +383,22 @@ test('site: shop filters can be hidden, renamed and reordered; old logo setting 
 });
 
 // ---------- Accounts ----------
+const signupCall = (body, c = call) => c('/api/auth/signup', { method: 'POST', body });
+const order = (body, cookie, c = call) => c('/api/orders', { method: 'POST', cookie, body: { items: [{ id: 'AR-003', qty: 1 }], ...body } });
+
 test('accounts: sign up with phone + password, sign in, sign out', async () => {
-  const bad = await call('/api/auth/signup', { method: 'POST', body: { name: 'R', phone: '123', password: 'short' } });
+  const bad = await signupCall({ name: 'R', phone: '123', password: 'short' });
   assert.equal(bad.status, 400);
   assert.deepEqual(Object.keys(bad.body.fields).sort(), ['name', 'password', 'phone']);
 
-  const up = await call('/api/auth/signup', { method: 'POST', body: { name: 'Ravi Kumar', phone: '+91 91234 56789', password: 'ravi-pass-123' } });
+  const up = await signupCall({ name: 'Ravi Kumar', phone: '+91 91234 56789', password: 'ravi-pass-123' });
   assert.equal(up.status, 201);
-  assert.deepEqual(up.body.user, { id: up.body.user.id, name: 'Ravi Kumar', phone: '9123456789', role: 'user' });
+  assert.deepEqual(up.body.user, { id: up.body.user.id, name: 'Ravi Kumar', phone: '9123456789', email: '', role: 'user' });
   assert.match(up.headers.get('set-cookie'), /HttpOnly/i);
   assert.equal((await call('/api/auth/me', { cookie: cookieOf(up) })).body.user.phone, '9123456789');
 
   // The same number can't register twice, and the stored password is hashed.
-  assert.equal((await call('/api/auth/signup', { method: 'POST', body: { name: 'Other', phone: '9123456789', password: 'another-pass' } })).status, 409);
+  assert.equal((await signupCall({ name: 'Other', phone: '9123456789', password: 'another-pass' })).status, 409);
   const stored = await db.users.byPhone('9123456789');
   assert.match(stored.passwordHash, /^scrypt\$/);
   assert.ok(!JSON.stringify(stored).includes('ravi-pass-123'));
@@ -428,57 +415,91 @@ test('accounts: sign up with phone + password, sign in, sign out', async () => {
   assert.equal((await call('/api/auth/me', { cookie: `adr_session=${up.body.user.id}.9999999999999.forged` })).body.user, null);
 });
 
-test('accounts: orders need sign-in and are listed under the account', async () => {
-  const anon = await call('/api/orders', { method: 'POST', body: { items: [{ id: 'AR-003', qty: 1 }], payment: 'cod', customer } });
-  assert.equal(anon.status, 401);
-  assert.equal((await call('/api/account/orders')).status, 401);
+test('guest checkout: the account made from the phone number can be taken over later, without revealing guest orders', async () => {
+  const guest = { ...customer, name: 'Meera Shah', phone: '9811100011', email: 'meera@example.com' };
+  const first = await order({ customer: guest });
+  assert.equal(first.status, 201);
+  assert.equal(first.body.account, 'created-guest');
+  assert.equal(first.headers.get('set-cookie'), null); // no password, so not signed in
+  // Nobody can sign in to an account without a password.
+  assert.equal((await call('/api/auth/login', { method: 'POST', body: { phone: guest.phone, password: '' } })).status, 401);
 
-  const cookie = await customerSession();
-  const placed = await call('/api/orders', { method: 'POST', cookie, body: { items: [{ id: 'AR-003', qty: 1 }], payment: 'cod', customer } });
-  assert.equal(placed.status, 201);
-  const mine = await call('/api/account/orders', { cookie });
-  assert.ok(mine.body.some((o) => o.id === placed.body.id && o.token === placed.body.token));
-  // The owner can open the order without the token; another customer can't see it.
-  assert.equal((await call(`/api/orders/${placed.body.id}`, { cookie })).status, 200);
-  const other = cookieOf(await call('/api/auth/signup', { method: 'POST', body: { name: 'Neha', phone: '9988776655', password: 'neha-pass-123' } }));
-  assert.equal((await call(`/api/orders/${placed.body.id}`, { cookie: other })).status, 404);
-  assert.ok(!(await call('/api/account/orders', { cookie: other })).body.some((o) => o.id === placed.body.id));
+  // A second guest order with the same number joins the same account.
+  const second = await order({ customer: guest });
+  assert.equal(second.body.account, 'existing');
+  const account = await db.users.byPhone(guest.phone);
+  assert.equal((await db.orders.listByUser(account.id)).length, 2);
+
+  // Signing up with that number sets the password; the earlier guest orders stay private to their links.
+  const claimed = await signupCall({ name: 'Meera Shah', phone: guest.phone, password: 'meera-pass-1' });
+  assert.equal(claimed.status, 201);
+  assert.equal(claimed.body.user.id, account.id);
+  const cookie = cookieOf(claimed);
+  assert.deepEqual((await call('/api/account/orders', { cookie })).body, []);
+  assert.equal((await call(`/api/orders/${first.body.id}`, { cookie })).status, 404);
+  assert.equal((await call(`/api/orders/${first.body.id}?token=${first.body.token}`)).status, 200);
+
+  // Orders placed while signed in show in the account, and open without the token.
+  const mine = await order({ customer: guest }, cookie);
+  assert.equal(mine.body.account, 'signed-in');
+  const list = (await call('/api/account/orders', { cookie })).body;
+  assert.deepEqual(list.map((o) => o.id), [mine.body.id]);
+  assert.equal(list[0].token, mine.body.token);
+  assert.equal((await call(`/api/orders/${mine.body.id}`, { cookie })).status, 200);
+
+  // A guest order with the number of an account that has a password is grouped under it,
+  // but doesn't show in it (the guest may not be the owner).
+  const stranger = await order({ customer: guest });
+  assert.equal(stranger.body.account, 'existing');
+  assert.equal((await db.orders.get(stranger.body.id)).userId, account.id);
+  assert.ok(!(await call('/api/account/orders', { cookie })).body.some((o) => o.id === stranger.body.id));
 });
 
-test('orders: two customers buying the last item at once — only one gets it', async () => {
-  const admin = await adminCookie();
-  await call('/api/admin/products/AR-007', { method: 'PATCH', cookie: admin, body: { stock: 1 } });
-  const a = await customerSession();
-  const b = cookieOf(await call('/api/auth/signup', { method: 'POST', body: { name: 'Kiran', phone: '9811112222', password: 'kiran-pass-1' } }));
-  const order = (cookie) => call('/api/orders', { method: 'POST', cookie, body: { items: [{ id: 'AR-007', qty: 1 }], payment: 'cod', customer } });
-  const results = (await Promise.all([order(a), order(b), order(a)])).map((r) => r.status).sort();
-  assert.deepEqual(results, [201, 409, 409]);
-  assert.equal(await stockOf('AR-007'), 0);
+test('guest checkout with a password creates the account and signs the customer in', async () => {
+  const guest = { ...customer, name: 'Arjun Rao', phone: '9822200022', email: 'arjun@example.com' };
+  const short = await order({ customer: guest, password: 'short' });
+  assert.equal(short.status, 400);
+  assert.ok(short.body.fields.password);
+  assert.equal(await db.users.byPhone(guest.phone), null);
+
+  const placed = await order({ customer: guest, password: 'arjun-pass-1' });
+  assert.equal(placed.status, 201);
+  assert.equal(placed.body.account, 'created');
+  const cookie = cookieOf(placed);
+  assert.equal((await call('/api/auth/me', { cookie })).body.user.email, 'arjun@example.com');
+  assert.deepEqual((await call('/api/account/orders', { cookie })).body.map((o) => o.id), [placed.body.id]);
+  // The password then works for signing in.
+  assert.equal((await call('/api/auth/login', { method: 'POST', body: { phone: guest.phone, password: 'arjun-pass-1' } })).status, 200);
 });
 
 test('accounts: only the one admin account can use the admin API', async () => {
-  const cust = await customerSession();
+  const cust = cookieOf(await call('/api/auth/login', { method: 'POST', body: { phone: '9123456789', password: 'ravi-pass-123' } }));
   assert.equal((await call('/api/admin/orders', { cookie: cust })).status, 403);
-  assert.equal((await call('/api/admin/me', { cookie: cust })).body.admin, false);
-  // Nobody can sign up with the admin's phone number.
-  assert.equal((await call('/api/auth/signup', { method: 'POST', body: { name: 'Fake', phone: '9000000001', password: 'fake-admin-1' } })).status, 409);
+  const me = (await call('/api/admin/me', { cookie: cust })).body;
+  assert.deepEqual([me.admin, me.signedIn], [false, true]);
+  // Nobody can sign up with the admin's phone number, and orders with it aren't attached to the admin.
+  assert.equal((await signupCall({ name: 'Fake', phone: '9000000001', password: 'fake-admin-1' })).status, 409);
+  const adminPhoneOrder = await order({ customer: { ...customer, phone: '9000000001' } });
+  assert.equal(adminPhoneOrder.body.account, 'none');
+  assert.equal((await db.orders.get(adminPhoneOrder.body.id)).userId, null);
 
-  const cookie = await adminCookie();
+  const cookie = cookieOf(await adminLogin());
   assert.equal((await call('/api/admin/me', { cookie })).body.admin, true);
   const users = (await call('/api/admin/users', { cookie })).body;
   assert.equal(users.filter((u) => u.role === 'admin').length, 1);
   assert.ok(users.every((u) => u.passwordHash === undefined));
-  assert.ok(users.find((u) => u.phone === '9876543210').orders >= 1);
+  const meera = users.find((u) => u.phone === '9811100011');
+  assert.deepEqual([meera.hasPassword, meera.orders, meera.email], [true, 4, 'meera@example.com']);
+  assert.equal(users.find((u) => u.phone === '9876543210').hasPassword, false);
+  assert.deepEqual((await call('/api/admin/groups', { cookie })).body.map((g) => g.name), ['admin', 'user']);
 
   // Changing ADMIN_PHONE moves admin rights: the old admin becomes a normal user.
-  config.admin.phone = '9876543210'; config.admin.password = 'new-admin-pass';
+  config.admin.phone = '9123456789'; config.admin.password = 'new-admin-pass';
   await ensureAdmin(db);
-  assert.deepEqual((await db.users.list()).filter((u) => u.role === 'admin').map((u) => u.phone), ['9876543210']);
-  assert.deepEqual((await db.groups.list()).map((g) => g.name), ['admin', 'user']);
+  assert.deepEqual((await db.users.list()).filter((u) => u.role === 'admin').map((u) => u.phone), ['9123456789']);
   assert.equal((await call('/api/admin/orders', { cookie })).status, 403); // the old admin's session
   config.admin.phone = '9000000001'; config.admin.password = 'test-password';
   await ensureAdmin(db);
-  customerCookie = null; // that customer's password was replaced while they were admin
 });
 
 test('shiprocket: ship an order, retry safely, track it by webhook and cancel', async () => {
@@ -511,18 +532,22 @@ test('shiprocket: ship an order, retry safely, track it by webhook and cancel', 
     return { status: res.status, body: await res.json().catch(() => null), headers: res.headers };
   };
   try {
-    // This app has its own sign-in rate limits, so sign up a fresh customer and the admin on it.
-    const buyer = cookieOf(await call2('/api/auth/signup', { method: 'POST', body: { name: 'Mohan Das', phone: '9811122233', password: 'mohan-pass-1' } }));
-    const placed = await call2('/api/orders', { method: 'POST', cookie: buyer, body: { items: [{ id: 'AR-003', qty: 1 }], payment: 'cod', customer } });
-    const id = placed.body.id;
+    const placeOrder = () => call2('/api/orders', { method: 'POST', body: { items: [{ id: 'AR-003', qty: 1 }], customer } });
+    const admin = cookieOf(await call2('/api/auth/login', { method: 'POST', body: { phone: '9000000001', password: 'test-password' } }));
+    const markPaid = (orderId) => call2(`/api/admin/orders/${orderId}`, { method: 'PATCH', cookie: admin, body: { status: 'confirmed', paymentStatus: 'paid' } });
 
-    // The payload's amounts add up to the order total (what the courier collects on COD).
+    const placed = await placeOrder();
+    const id = placed.body.id;
+    // Unpaid orders can't be shipped.
+    assert.equal((await call2(`/api/admin/orders/${id}/ship`, { method: 'POST', cookie: admin })).status, 400);
+    await markPaid(id);
+
+    // The payload's amounts add up to the order total; orders are always prepaid.
     const p = orderPayload(await db.orders.get(id), 'Primary');
-    assert.equal(p.payment_method, 'COD');
-    assert.equal(p.sub_total + p.shipping_charges + p.transaction_charges - p.total_discount, placed.body.total);
+    assert.equal(p.payment_method, 'Prepaid');
+    assert.equal(p.sub_total + p.shipping_charges - p.total_discount, placed.body.total);
     assert.equal(p.billing_customer_name, 'Asha'); assert.equal(p.billing_last_name, 'Verma');
 
-    const admin = cookieOf(await call2('/api/auth/login', { method: 'POST', body: { phone: '9000000001', password: 'test-password' } }));
     assert.equal((await call2(`/api/admin/orders/${id}/ship`, { method: 'POST' })).status, 401);
     // First try: the order is created on Shiprocket but no courier is assigned; that progress is kept.
     const first = await call2(`/api/admin/orders/${id}/ship`, { method: 'POST', cookie: admin });
@@ -558,10 +583,9 @@ test('shiprocket: ship an order, retry safely, track it by webhook and cancel', 
     const pub = await call2(`/api/orders/${id}?token=${placed.body.token}`);
     assert.deepEqual(pub.body.tracking, { awb: 'AWB999', courier: 'Delhivery', status: 'DELIVERED', url: 'https://shiprocket.co/tracking/AWB999' });
 
-    // Pending / unpaid orders can't be shipped; cancelling a shipped order cancels it on Shiprocket.
-    const pending = await call2('/api/orders', { method: 'POST', cookie: buyer, body: { items: [{ id: 'AR-003', qty: 1 }], payment: 'whatsapp', customer } });
-    assert.equal((await call2(`/api/admin/orders/${pending.body.id}/ship`, { method: 'POST', cookie: admin })).status, 400);
-    const other = await call2('/api/orders', { method: 'POST', cookie: buyer, body: { items: [{ id: 'AR-003', qty: 1 }], payment: 'cod', customer } });
+    // Cancelling a shipped order cancels it on Shiprocket.
+    const other = await placeOrder();
+    await markPaid(other.body.id);
     await call2(`/api/admin/orders/${other.body.id}/ship`, { method: 'POST', cookie: admin });
     const cancelled = await call2(`/api/admin/orders/${other.body.id}`, { method: 'PATCH', cookie: admin, body: { status: 'cancelled' } });
     assert.ok(calls.includes('/orders/cancel'));

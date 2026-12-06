@@ -1,7 +1,7 @@
-// Checkout: validation, order creation via the API, Razorpay payment.
+// Checkout: validation and order creation via the API. Payment is still to be integrated.
 (function () {
   'use strict';
-  const { Cart, MyOrders, api, quote, money, esc, $, $$, visual, whatsappLink, getCoupon } = Store;
+  const { Cart, MyOrders, api, quote, money, esc, $, $$, visual } = Store;
 
   const MESSAGES = {
     name: 'Please enter your full name.',
@@ -10,17 +10,17 @@
     address: 'Please enter your delivery address.',
     city: 'Please enter your city.',
     state: 'Please select your state.',
-    pincode: 'Enter a valid 6-digit PIN code.'
+    pincode: 'Enter a valid 6-digit PIN code.',
+    password: 'Use at least 8 characters, or leave it empty.'
   };
 
-  const payment = () => ($('input[name=payment]:checked') || {}).value || 'upi';
   // In the admin's live preview, show the form even with an empty cart so its text can be edited.
   const isPreview = document.documentElement.classList.contains('is-preview');
   let submitting = false;
 
   async function renderSummary() {
     let t;
-    try { t = await quote({ payment: payment() }); } catch (err) { $('#sumRows').innerHTML = `<p class="field__error">${esc(err.message)}</p>`; return; }
+    try { t = await quote(); } catch (err) { $('#sumRows').innerHTML = `<p class="field__error">${esc(err.message)}</p>`; return; }
     if (!t.lines.length) { if (!isPreview) showEmpty(); return; }
     $('#miniItems').innerHTML = t.lines.map((l) => `
       <div class="mini-item">
@@ -30,19 +30,10 @@
       </div>`).join('');
     $('#sumRows').innerHTML = `
       ${t.issues.length ? `<p class="field__error" style="margin-bottom:10px">${t.issues.map((i) => esc(`${(Store.byId(i.id) || { name: 'An item' }).name}: ${i.message}`)).join('<br>')} — <a href="cart.html">update cart</a></p>` : ''}
-      <div class="summary-row"><span>Subtotal</span><span>${money(t.subtotal)}</span></div>
-      ${t.discount ? `<div class="summary-row"><span>Discount (${esc(t.coupon)})</span><span class="discount">−${money(t.discount)}</span></div>` : ''}
-      <div class="summary-row"><span>Shipping</span><span>${t.shipping ? money(t.shipping) : 'Free'}</span></div>
-      ${t.codFee ? `<div class="summary-row"><span>COD fee</span><span>${money(t.codFee)}</span></div>` : ''}
       <div class="summary-row summary-row--total"><span>Total</span><span>${money(t.total)}</span></div>`;
-    if (!submitting) $('#placeBtn').textContent = buttonLabel(t.total);
-  }
-
-  function buttonLabel(total) {
-    const m = payment();
-    if (m === 'whatsapp') return 'Send order on WhatsApp';
-    if (m === 'upi' && Store.CONFIG.razorpay) return `Pay ${money(total)}`;
-    return `Place order · ${money(total)}`;
+    // ==================== Payment part to be integrated ====================
+    // With payment: Store.CONFIG.razorpay ? `Pay ${money(t.total)}` : …
+    if (!submitting) $('#placeBtn').textContent = `Place order · ${money(t.total)}`;
   }
 
   function showEmpty() { $('#checkoutForm').hidden = true; $('#emptyCheckout').hidden = false; }
@@ -62,11 +53,6 @@
     return ok;
   }
 
-  function whatsappText(order, customer, items) {
-    const lines = items.map((l) => `• ${l.name} (${l.id}) × ${l.qty} — ${money(l.total)}`).join('\n');
-    return `Namaste Adirudra, I've placed order ${order.id}:\n\n${lines}\n\nTotal: ${money(order.total)}\n\nName: ${customer.name}\nPhone: ${customer.phone}\nAddress: ${customer.address}${customer.address2 ? `, ${customer.address2}` : ''}, ${customer.city}, ${customer.state} ${customer.pincode}`;
-  }
-
   function setBusy(busy, label) {
     submitting = busy;
     const btn = $('#placeBtn');
@@ -76,20 +62,21 @@
 
   Store.onReady(() => {
     if (!Cart.items().length && !isPreview) { showEmpty(); return; }
-    // Orders need an account: sign in (or sign up) first, then come straight back here.
-    if (!Store.user && !isPreview) { location.replace(Store.Auth.loginUrl('checkout.html')); return; }
-    if (Store.user) {
-      if (!$('#name').value) $('#name').value = Store.user.name;
-      if (!$('#phone').value) $('#phone').value = Store.user.phone;
+    // Signed in: fill in what the account knows; the password box is only for guests.
+    const user = Store.user;
+    if (user) {
+      for (const k of ['name', 'phone', 'email']) if (!$(`#${k}`).value && user[k]) $(`#${k}`).value = user[k];
+      $('#passwordField').remove();
+      $('#signInNote').remove();
     }
 
     $('#state').insertAdjacentHTML('beforeend', Store.CONFIG.states.map((s) => `<option>${esc(s)}</option>`).join(''));
-    $('#upiDesc').dataset.site = Store.CONFIG.razorpay ? 'pages.checkout.onlineText' : 'pages.checkout.onlineTextNoGateway';
+    // ==================== Payment part to be integrated ====================
+    // $('#upiDesc').dataset.site = Store.CONFIG.razorpay ? 'pages.checkout.onlineText' : 'pages.checkout.onlineTextNoGateway';
     if (window.Site) Site.apply($('#checkoutForm'));
     renderSummary();
 
     const form = $('#checkoutForm');
-    form.addEventListener('change', (e) => { if (e.target.name === 'payment') renderSummary(); });
     $$('.field .input, .field .select', form).forEach((el) => {
       el.addEventListener('blur', () => validateField(el));
       ['input', 'change'].forEach((ev) => el.addEventListener(ev, () => { if (el.closest('.field').classList.contains('has-error')) validateField(el); }));
@@ -102,36 +89,28 @@
       const results = inputs.map(validateField);
       if (results.includes(false)) { inputs[results.indexOf(false)].focus(); return; }
 
-      const method = payment();
       const customer = Object.fromEntries(new FormData(form));
-      delete customer.payment;
-      // Open the WhatsApp tab during the click so pop-up blockers allow it; filled in after the order exists.
-      const waTab = method === 'whatsapp' ? window.open('about:blank', '_blank') : null;
-
+      const password = customer.password || '';
+      delete customer.password;
       setBusy(true, 'Placing order…');
       let order;
       try {
-        const q = await quote({ payment: method });
-        order = await api('/orders', { method: 'POST', body: { items: Cart.items(), coupon: getCoupon(), payment: method, customer } });
+        order = await api('/orders', { method: 'POST', body: { items: Cart.items(), customer, password } });
         MyOrders.add(order.id, order.token);
         Cart.clear();
-        const goToOrder = () => { location.href = `order.html?id=${encodeURIComponent(order.id)}&token=${encodeURIComponent(order.token)}`; };
-
-        if (waTab) { waTab.location.href = whatsappLink(whatsappText(order, customer, q.lines)); }
-        if (order.razorpay) {
-          setBusy(true, 'Waiting for payment…');
-          await Store.payWithRazorpay({ orderId: order.id, token: order.token, razorpay: order.razorpay, customer });
-        }
-        goToOrder();
+        // ==================== Payment part to be integrated ====================
+        // The order is placed; open the payment window here once payment is integrated:
+        // if (order.razorpay) {
+        //   setBusy(true, 'Waiting for payment…');
+        //   await Store.payWithRazorpay({ orderId: order.id, token: order.token, razorpay: order.razorpay, customer });
+        // }
+        location.href = `order.html?id=${encodeURIComponent(order.id)}&token=${encodeURIComponent(order.token)}`;
       } catch (err) {
-        if (waTab) waTab.close();
         if (order) {
           // Order exists but payment verification failed: show the order page, which explains next steps.
           location.href = `order.html?id=${encodeURIComponent(order.id)}&token=${encodeURIComponent(order.token)}`;
           return;
         }
-        // Session expired while on this page: sign in again; the cart is kept.
-        if (err.status === 401) { location.href = Store.Auth.loginUrl('checkout.html'); return; }
         setBusy(false);
         renderSummary();
         const fields = err.body && err.body.fields;

@@ -35,6 +35,8 @@
             <div class="field"><label for="name">Full name</label><input class="input" id="name" name="name" autocomplete="name" required><span class="field__error"></span></div>
             <div class="field"><label for="phone">Mobile number</label><input class="input" id="phone" name="phone" type="tel" inputmode="numeric" autocomplete="tel" placeholder="10-digit mobile" required pattern="[6-9][0-9]{9}"><span class="field__error"></span></div>
             <div class="field full"><label for="email">Email</label><input class="input" id="email" name="email" type="email" autocomplete="email" required><span class="field__error"></span></div>
+            <div class="field full" id="passwordField"><label for="password">Create a password (optional)</label><input class="input" id="password" name="password" type="password" autocomplete="new-password" minlength="8" placeholder="8 or more characters"><small class="muted" data-site="pages.checkout.accountNote">We save your details to an account under this mobile number. Add a password to sign in later and see your orders.</small><span class="field__error"></span></div>
+            <p class="full muted" id="signInNote" style="font-size:13px;margin:0">Have an account? <a class="text-link" href="login.html?next=checkout.html">Sign in</a> to see this order in it.</p>
           </div>
         </section>
 
@@ -50,14 +52,14 @@
           </div>
         </section>
 
+        <!-- ==================== Payment part to be integrated ====================
         <section class="form-section">
           <h2><span>03</span> <span data-site="pages.checkout.paymentHeading">Payment</span></h2>
-          <div class="pay-options" role="radiogroup" aria-label="Payment method">
-            <label class="pay-option"><input type="radio" name="payment" value="upi" checked><div><strong data-site="pages.checkout.onlineTitle">UPI / Cards / Netbanking</strong><span id="upiDesc">Pay securely online.</span></div></label>
-            <label class="pay-option"><input type="radio" name="payment" value="cod"><div><strong data-site="pages.checkout.codTitle">Cash on delivery</strong><span data-site="pages.checkout.codText">Pay when your order arrives.</span></div></label>
-            <label class="pay-option"><input type="radio" name="payment" value="whatsapp"><div><strong data-site="pages.checkout.whatsappTitle">Confirm on WhatsApp</strong><span data-site="pages.checkout.whatsappText">Send your order to us on WhatsApp and pay however you prefer.</span></div></label>
+          <div class="pay-options">
+            <div class="pay-option"><div><strong data-site="pages.checkout.onlineTitle">UPI / Cards / Netbanking</strong><span id="upiDesc">Pay securely online.</span></div></div>
           </div>
         </section>
+        ========================================================================= -->
       </div>
 
       <aside class="summary" aria-labelledby="sumHeading">

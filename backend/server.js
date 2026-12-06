@@ -89,7 +89,7 @@ function main() {
       console.log(`Database:               ${db.driver === 'mysql' ? `MySQL (${config.mysql.database} on ${config.mysql.host})` : `JSON files in ${config.dataDir} (set DB_HOST etc. to use MySQL)`}`);
       console.log(`Product media:          ${media.driver === 'r2' ? 'Cloudflare R2' : `server disk (${media.localDir})`}`);
       console.log(`Admin panel:            http://localhost:${config.port}/admin${adminUser ? `  (admin phone: ${adminUser.phone})` : '  (no admin: set ADMIN_PHONE and ADMIN_PASSWORD in .env)'}`);
-      console.log(`Online payments:        ${config.razorpay.enabled ? 'Razorpay enabled' : 'off (set RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET to enable)'}`);
+      console.log('Online payments:        not integrated yet (orders are saved as unpaid)');
     } catch (err) {
       const info = explainStartupError(err);
       failure = { info, at: new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) + ' IST' };

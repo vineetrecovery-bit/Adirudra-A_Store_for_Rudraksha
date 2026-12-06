@@ -70,7 +70,7 @@
       <div class="admin-head">
         <h1 class="page-title">Customers</h1>
         <div class="admin-filters">
-          <input class="input" id="customerSearch" type="search" placeholder="Search name or phone…" aria-label="Search customers">
+          <input class="input" id="customerSearch" type="search" placeholder="Search name, phone or email…" aria-label="Search customers">
         </div>
       </div>
       <div class="stats" id="customerStats"></div>
@@ -99,30 +99,13 @@
         <p class="field__error" id="settingsError" role="alert"></p>
 
         <div class="settings-card">
-          <h2>Shipping &amp; fees</h2>
-          <div class="form-grid">
-            <div class="field"><label for="sFree">Free shipping on orders over (₹)</label><input class="input" id="sFree" name="freeShippingOver" type="number" min="0" step="1"><small class="muted">Set 0 to always ship free.</small><span class="field__error"></span></div>
-            <div class="field"><label for="sShip">Shipping fee below that (₹)</label><input class="input" id="sShip" name="shippingFee" type="number" min="0" step="1"><span class="field__error"></span></div>
-            <div class="field"><label for="sCod">Cash on delivery fee (₹)</label><input class="input" id="sCod" name="codFee" type="number" min="0" step="1"><small class="muted">Set 0 for no fee.</small><span class="field__error"></span></div>
-            <div class="field"><label for="sMax">Max quantity per product in one order</label><input class="input" id="sMax" name="maxQtyPerItem" type="number" min="1" max="100" step="1"><span class="field__error"></span></div>
-          </div>
-        </div>
-
-        <div class="settings-card">
           <h2>Contact details</h2>
           <div class="form-grid">
-            <div class="field"><label for="sWa">WhatsApp number</label><input class="input" id="sWa" name="whatsappNumber" inputmode="tel" placeholder="91 98765 43210"><small class="muted">Used for WhatsApp orders and the "WhatsApp us" link. Include the country code.</small><span class="field__error"></span></div>
+            <div class="field"><label for="sWa">WhatsApp number</label><input class="input" id="sWa" name="whatsappNumber" inputmode="tel" placeholder="91 98765 43210"><small class="muted">Used for the "WhatsApp us" links. Include the country code.</small><span class="field__error"></span></div>
             <div class="field"><label for="sEmail">Store email</label><input class="input" id="sEmail" name="email" type="email" placeholder="adirudra.info@gmail.com"><small class="muted">Shown in the footer.</small><span class="field__error"></span></div>
           </div>
         </div>
-
-        <div class="settings-card">
-          <div class="admin-head" style="margin-bottom:14px"><h2>Coupon codes</h2><button class="button button--outline" type="button" id="addCoupon">+ Add coupon</button></div>
-          <div class="table-wrap"><table class="admin-table" id="couponsTable"></table></div>
-          <p class="muted" style="font-size:12px;margin-top:10px">Customers type the code in their cart. Untick "Active" to pause a code without deleting it. Leave the description blank to generate one.</p>
-        </div>
       </form>
-      <p class="muted" style="font-size:12px">Text on the website that mentions these amounts (e.g. "Free shipping over ₹999" in the trust badges or FAQ) is edited separately under <strong>Website</strong>.</p>
     </section>
 
     <!-- Website editor -->
@@ -170,7 +153,6 @@
       <div class="form-grid">
         <div class="field full"><label for="pName">Name</label><input class="input" id="pName" name="name" required><span class="field__error"></span></div>
         <div class="field"><label for="pPrice">Price (₹)</label><input class="input" id="pPrice" name="price" type="number" min="1" required><span class="field__error"></span></div>
-        <div class="field"><label for="pStock">Stock</label><input class="input" id="pStock" name="stock" type="number" min="0" required><span class="field__error"></span></div>
         <div class="field"><label for="pType">Type</label><select class="select" id="pType" name="type"><option>Loose Bead</option><option>Mala</option><option>Bracelet</option><option>Pendant</option></select><span class="field__error"></span></div>
         <div class="field"><label for="pMukhi">Mukhi</label><input class="input" id="pMukhi" name="mukhi" type="number" min="1" max="30" required><span class="field__error"></span></div>
         <div class="field"><label for="pOrigin">Origin</label><input class="input" id="pOrigin" name="origin" placeholder="Nepal"><span class="field__error"></span></div>

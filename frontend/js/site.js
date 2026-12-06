@@ -21,12 +21,11 @@
 
   let site = window.SITE || null;
 
-  // {freeShippingOver}, {shippingFee}, {codFee} come from Admin > Settings; pages can pass more (e.g. {name}).
-  const money = (n) => '₹' + Math.round(Number(n) || 0).toLocaleString('en-IN');
+  // Pages can pass values for placeholders such as {name}. Placeholders for the removed shipping
+  // amounts ({freeShippingOver}, {shippingFee}, {codFee}) are dropped from older saved texts.
+  const RETIRED = ['freeShippingOver', 'shippingFee', 'codFee'];
   function fill(text, vars = {}) {
-    const shop = (window.Store && Store.CONFIG && Store.CONFIG.codFee !== undefined) ? Store.CONFIG : (window.SHOP || {});
-    const all = { freeShippingOver: money(shop.freeShippingOver), shippingFee: money(shop.shippingFee), codFee: money(shop.codFee), ...vars };
-    return String(text ?? '').replace(/\{(\w+)\}/g, (m, k) => (k in all ? String(all[k]) : m));
+    return String(text ?? '').replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : RETIRED.includes(k) ? '' : m));
   }
   // Plain text for a setting, e.g. Site.t('pages.cart.title'); returns '' if missing.
   const t = (path, vars) => fill(site ? get(site, path) : '', vars);

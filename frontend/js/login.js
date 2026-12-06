@@ -9,7 +9,7 @@
 
   const TEXT = {
     login: ['Welcome back', 'Sign in with your mobile number and password.'],
-    signup: ['Create your account', 'Sign up with your mobile number to place orders and track them in one place.']
+    signup: ['Create your account', 'Sign up with your mobile number to track your orders in one place. Ordered as a guest before? Use the same number to set your password.']
   };
 
   function showMode(mode) {

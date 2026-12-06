@@ -1,37 +1,57 @@
 // Express application: static storefront + JSON API.
+// Customers browse, fill a cart and place an order, signed in or as guests (payment is still to be
+// integrated: see "Payment part to be integrated" below); a guest checkout
+// creates a customer account from the phone number and email. The admin manages customers,
+// products, orders, shipping (Shiprocket), store settings and the website.
 import express from 'express';
 import crypto from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config } from './config.js';
 import { quote, PricingError } from './pricing.js';
 import { validateCustomer, validateProduct, INDIAN_STATES } from './validate.js';
-import { createRazorpayOrder, verifyPaymentSignature } from './razorpay.js';
+// ==================== Payment part to be integrated ====================
+// import { createRazorpayOrder, verifyPaymentSignature } from './razorpay.js';
 import { createShiprocket, ShiprocketError, orderStatusFor } from './shiprocket.js';
-import { createAuth } from './auth.js';
-import { DEFAULTS, HEADING_FONTS, BODY_FONTS, TRUST_ICONS, validateSite, themeCss, fontsUrl } from './site.js';
+import { createAuth, ownsOrder, passwordProblem } from './auth.js';
+import { DEFAULTS, HEADING_FONTS, BODY_FONTS, TRUST_ICONS, validateSite, findRetiredPlaceholder, themeCss, fontsUrl } from './site.js';
 import { saveProductMedia } from './uploads.js';
 import { createSettingsStore, validateSettings } from './settings.js';
 import { createMediaStore } from '../database/index.js';
 import { nowIst } from '../database/time.js';
-import { readFile } from 'node:fs/promises';
-import path from 'node:path';
 
 const PUBLIC_DIR = fileURLToPath(new URL('../frontend/', import.meta.url));
 
 const ORDER_STATUSES = ['pending', 'confirmed', 'shipped', 'delivered', 'cancelled'];
-const PAYMENT_STATUSES = ['unpaid', 'paid', 'cod', 'refunded'];
-const PAYMENT_METHODS = ['upi', 'cod', 'whatsapp'];
+const PAYMENT_STATUSES = ['unpaid', 'paid', 'refunded'];
 
 const slugify = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+const safeEqual = (a, b) => a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
 // Fields the storefront is allowed to see.
 // `image` is the first photo (used on product cards); `media` is every photo and video in order.
-const publicProduct = ({ id, slug, name, category, type, origin, mukhi, size, weight, price, rarity, featured, certified, verification, stock, media, description, keywords, createdAt }) => ({
+const publicProduct = ({ id, slug, name, category, type, origin, mukhi, size, weight, price, rarity, featured, certified, verification, media, description, keywords, createdAt }) => ({
   id, slug, name, category, type, origin, mukhi, size, weight, price, rarity, featured, certified, verification,
-  inStock: stock > 0, maxQty: Math.min(stock, config.shop.maxQtyPerItem),
   image: (media.find((m) => m.type === 'image') || {}).url || '',
   media: media.map(({ type, url, mime }) => ({ type, url, mime })),
   description, keywords, createdAt
+});
+
+// An order as the admin sees it: everything except the customer's private link token.
+const adminOrder = ({ token, ...o }) => o;
+
+// What a customer sees about their own order (no internal fields, no access token).
+const publicOrder = (o) => ({
+  id: o.id, createdAt: o.createdAt, status: o.status, paymentStatus: o.paymentStatus, payment: o.payment,
+  customer: o.customer, items: o.items, subtotal: o.subtotal, discount: o.discount, coupon: o.coupon,
+  shipping: o.shipping, total: o.total,
+  tracking: o.shipment?.awb ? { awb: o.shipment.awb, courier: o.shipment.courierName, status: o.shipment.status, url: o.shipment.trackingUrl } : null,
+  // ==================== Payment part to be integrated ====================
+  // Let the customer retry an abandoned payment from the order page:
+  // razorpay: o.paymentStatus === 'unpaid' && o.status !== 'cancelled' && o.razorpayOrderId && config.razorpay.enabled
+  //   ? { keyId: config.razorpay.keyId, orderId: o.razorpayOrderId, amount: Math.round(o.total * 100), currency: 'INR' } : null
+  razorpay: null
 });
 
 // Parcel weight and size for the courier: item weights + packaging, in the largest item's box.
@@ -48,17 +68,6 @@ function parcelFor(lines, productsById) {
   }
   return { weightKg: Math.round(grams) / 1000, ...box };
 }
-
-// What a customer sees about their own order (no internal fields, no access token).
-const publicOrder = (o) => ({
-  id: o.id, createdAt: o.createdAt, status: o.status, paymentStatus: o.paymentStatus, payment: o.payment,
-  customer: o.customer, items: o.items, subtotal: o.subtotal, discount: o.discount, coupon: o.coupon,
-  shipping: o.shipping, codFee: o.codFee, total: o.total,
-  tracking: o.shipment?.awb ? { awb: o.shipment.awb, courier: o.shipment.courierName, status: o.shipment.status, url: o.shipment.trackingUrl } : null,
-  // Lets the customer retry an abandoned online payment from the order page.
-  razorpay: o.payment === 'upi' && o.paymentStatus === 'unpaid' && o.status !== 'cancelled' && o.razorpayOrderId && config.razorpay.enabled
-    ? { keyId: config.razorpay.keyId, orderId: o.razorpayOrderId, amount: Math.round(o.total * 100), currency: 'INR' } : null
-});
 
 function newOrderId() {
   // The date part is the Indian date (the server's own clock may be in UTC).
@@ -85,154 +94,13 @@ export function createApp(db, siteStore, settingsStore = createSettingsStore(db)
     next();
   });
 
-  const { currentUser, isAdmin, requireUser, requireAdmin, signup, login, logout, me } = createAuth(db);
+  const { currentUser, requireUser, requireAdmin, accountForCheckout, signup, login, logout, me } = createAuth(db);
 
   // Pricing reads products synchronously, so load them first and hand it a lookup.
   async function productLookup() {
     const byId = new Map((await db.products.list()).map((p) => [p.id, p]));
     return { byId, getProduct: (id) => byId.get(id) };
   }
-
-  // ---------------- Public API ----------------
-  const api = express.Router();
-
-  api.get('/config', (req, res) => {
-    res.json({
-      freeShippingOver: config.shop.freeShippingOver,
-      shippingFee: config.shop.shippingFee,
-      codFee: config.shop.codFee,
-      whatsappNumber: config.shop.whatsappNumber,
-      email: config.shop.email,
-      states: INDIAN_STATES,
-      razorpay: config.razorpay.enabled ? { keyId: config.razorpay.keyId } : null
-    });
-  });
-
-  api.get('/products', route(async (req, res) => {
-    res.json((await db.products.list()).filter((p) => p.active !== false).map(publicProduct));
-  }));
-
-  api.get('/products/:id', route(async (req, res) => {
-    const p = await db.products.get(req.params.id);
-    if (!p || p.active === false) return res.status(404).json({ error: 'Product not found.' });
-    res.json(publicProduct(p));
-  }));
-
-  // Cart preview: authoritative prices, discount and totals.
-  api.post('/quote', route(async (req, res) => {
-    const { items = [], coupon = '', payment = '' } = req.body || {};
-    const { getProduct } = await productLookup();
-    res.json(quote(items, { coupon, payment, getProduct }));
-  }));
-
-  // ---------------- Accounts ----------------
-  api.post('/auth/signup', route(signup));
-  api.post('/auth/login', route(login));
-  api.post('/auth/logout', logout);
-  api.get('/auth/me', route(me));
-
-  // The signed-in customer's own orders, newest first (token included so the order page opens).
-  api.get('/account/orders', requireUser, route(async (req, res) => {
-    res.json((await db.orders.listByUser(req.user.id)).map((o) => ({ ...publicOrder(o), token: o.token })));
-  }));
-
-  // Placing an order needs a signed-in account; the order is saved against it.
-  api.post('/orders', requireUser, route(async (req, res) => {
-    const { items, coupon = '', payment, customer } = req.body || {};
-    if (!PAYMENT_METHODS.includes(payment)) return res.status(400).json({ error: 'Choose a payment method.' });
-    const cust = validateCustomer(customer);
-    if (cust.errors) return res.status(400).json({ error: 'Please check your details.', fields: cust.errors });
-
-    const { byId, getProduct } = await productLookup();
-    const q = quote(items, { coupon, payment, getProduct, strict: true });
-    if (!q.lines.length) return res.status(400).json({ error: 'Your cart is empty.' });
-    if (coupon && q.couponError) return res.status(400).json({ error: q.couponError, fields: { coupon: q.couponError } });
-    // Take the stock in one step (a database transaction with MySQL), so two orders can't oversell.
-    const lines = q.lines.map(({ id, qty }) => ({ id, qty }));
-    if (!(await db.products.reserveStock(lines))) {
-      return res.status(409).json({ error: 'Some items just sold out. Please review your cart.' });
-    }
-    const releaseStock = () => db.products.releaseStock(lines);
-
-    const now = nowIst();
-    const order = {
-      id: newOrderId(),
-      userId: req.user.id,
-      token: crypto.randomBytes(24).toString('base64url'),
-      createdAt: now,
-      updatedAt: now,
-      status: payment === 'cod' ? 'confirmed' : 'pending',
-      paymentStatus: payment === 'cod' ? 'cod' : 'unpaid',
-      payment,
-      customer: cust.value,
-      shippingAddress: null, // ship to the billing address
-      // SKU, HSN and weight are copied onto each line, so the order still has them for the
-      // courier even if the product is edited or removed later.
-      items: q.lines.map(({ id, name, price, qty, total }) => {
-        const p = byId.get(id);
-        return { id, sku: p.sku, name, hsn: p.hsnCode || '', price, qty, total, weightGrams: p.weightGrams || null };
-      }),
-      subtotal: q.subtotal, discount: q.discount, coupon: q.coupon, shipping: q.shipping, codFee: q.codFee, total: q.total,
-      package: parcelFor(q.lines, byId),
-      history: [{ at: now, status: payment === 'cod' ? 'confirmed' : 'pending', note: 'Order placed' }]
-    };
-
-    let razorpay = null;
-    if (payment === 'upi' && config.razorpay.enabled) {
-      try {
-        const rp = await createRazorpayOrder({ amountRupees: order.total, receipt: order.id, notes: { orderId: order.id } });
-        order.razorpayOrderId = rp.id;
-        razorpay = { keyId: config.razorpay.keyId, orderId: rp.id, amount: rp.amount, currency: rp.currency };
-      } catch (err) {
-        await releaseStock();
-        console.error(err);
-        return res.status(502).json({ error: 'Payment service is unavailable right now. Please try again or choose cash on delivery.' });
-      }
-    }
-
-    try {
-      await db.orders.create(order);
-    } catch (err) {
-      await releaseStock();
-      throw err;
-    }
-    res.status(201).json({ id: order.id, token: order.token, total: order.total, razorpay });
-  }));
-
-  // Look up an order: needs the private token issued at checkout, the account that placed it, or the admin.
-  async function loadOrderForCustomer(req, res) {
-    const order = await db.orders.get(req.params.id);
-    const token = String(req.query.token || req.body?.token || '');
-    const user = order && (await currentUser(req));
-    const ok = order && (
-      user?.role === 'admin' || (order.userId && user?.id === order.userId) ||
-      (token.length === order.token.length && crypto.timingSafeEqual(Buffer.from(token), Buffer.from(order.token)))
-    );
-    if (!ok) { res.status(404).json({ error: 'Order not found.' }); return null; }
-    return order;
-  }
-
-  api.get('/orders/:id', route(async (req, res) => {
-    const order = await loadOrderForCustomer(req, res);
-    if (order) res.json(publicOrder(order));
-  }));
-
-  // Razorpay checkout success callback: verify the signature before marking paid.
-  api.post('/orders/:id/pay', route(async (req, res) => {
-    const order = await loadOrderForCustomer(req, res);
-    if (!order) return;
-    if (order.paymentStatus === 'paid') return res.json(publicOrder(order));
-    const { razorpay_order_id: orderId, razorpay_payment_id: paymentId, razorpay_signature: signature } = req.body || {};
-    if (!config.razorpay.enabled || orderId !== order.razorpayOrderId || !verifyPaymentSignature({ orderId, paymentId, signature })) {
-      return res.status(400).json({ error: 'Payment could not be verified. If money was deducted, contact us with your order number.' });
-    }
-    const now = nowIst();
-    const updated = await db.orders.update(order.id, {
-      paymentStatus: 'paid', status: 'confirmed', razorpayPaymentId: paymentId,
-      history: [...order.history, { at: now, status: 'confirmed', note: `Paid online (${paymentId})` }]
-    });
-    res.json(publicOrder(updated));
-  }));
 
   // Records a courier status on the order and moves it to shipped/delivered when that applies.
   async function applyCourierStatus(order, srStatus) {
@@ -248,12 +116,150 @@ export function createApp(db, siteStore, settingsStore = createSettingsStore(db)
     return db.orders.update(order.id, changes);
   }
 
+  // ======================= Storefront API =======================
+  const api = express.Router();
+
+  api.get('/config', (req, res) => {
+    res.json({
+      whatsappNumber: config.shop.whatsappNumber,
+      email: config.shop.email,
+      states: INDIAN_STATES,
+      // ==================== Payment part to be integrated ====================
+      // razorpay: config.razorpay.enabled ? { keyId: config.razorpay.keyId } : null
+      razorpay: null
+    });
+  });
+
+  api.get('/products', route(async (req, res) => {
+    res.json((await db.products.list()).filter((p) => p.active !== false).map(publicProduct));
+  }));
+
+  api.get('/products/:id', route(async (req, res) => {
+    const p = await db.products.get(req.params.id);
+    if (!p || p.active === false) return res.status(404).json({ error: 'Product not found.' });
+    res.json(publicProduct(p));
+  }));
+
+  // Cart preview: authoritative prices and total.
+  api.post('/quote', route(async (req, res) => {
+    const { items = [] } = req.body || {};
+    const { getProduct } = await productLookup();
+    res.json(quote(items, { getProduct }));
+  }));
+
+  // ---------- Accounts ----------
+  api.post('/auth/signup', route(signup));
+  api.post('/auth/login', route(login));
+  api.post('/auth/logout', logout);
+  api.get('/auth/me', route(me));
+
+  // The signed-in customer's own orders, newest first (token included so the order page opens).
+  api.get('/account/orders', requireUser, route(async (req, res) => {
+    res.json((await db.orders.listByUser(req.user.id)).filter((o) => ownsOrder(req.user, o)).map((o) => ({ ...publicOrder(o), token: o.token })));
+  }));
+
+  // Checkout, signed in or as a guest: save the order against the customer's account (made from the
+  // phone number and email if there isn't one). The order is saved as pending / unpaid; taking the
+  // payment is still to be integrated.
+  api.post('/orders', route(async (req, res) => {
+    const { items, customer, password = '' } = req.body || {};
+    const cust = validateCustomer(customer);
+    const fields = { ...cust.errors };
+    if (password && passwordProblem(password)) fields.password = passwordProblem(password);
+    if (Object.keys(fields).length) return res.status(400).json({ error: 'Please check your details.', fields });
+
+    const { byId, getProduct } = await productLookup();
+    const q = quote(items, { getProduct, strict: true });
+    if (!q.lines.length) return res.status(400).json({ error: 'Your cart is empty.' });
+
+    const account = await accountForCheckout(req, res, cust.value, password);
+    const now = nowIst();
+    const order = {
+      id: newOrderId(),
+      userId: account.user?.id || null,
+      placedAsGuest: !['signed-in', 'created', 'claimed'].includes(account.status),
+      token: crypto.randomBytes(24).toString('base64url'),
+      createdAt: now,
+      updatedAt: now,
+      status: 'pending',
+      paymentStatus: 'unpaid',
+      payment: 'upi',
+      customer: cust.value,
+      shippingAddress: null, // ship to the billing address
+      // SKU, HSN and weight are copied onto each line, so the order still has them for the
+      // courier even if the product is edited or removed later.
+      items: q.lines.map(({ id, name, price, qty, total }) => {
+        const p = byId.get(id);
+        return { id, sku: p.sku, name, hsn: p.hsnCode || '', price, qty, total, weightGrams: p.weightGrams || null };
+      }),
+      // No coupons or shipping charges; the discount/shipping fields stay for older orders.
+      subtotal: q.total, discount: 0, coupon: null, shipping: 0, total: q.total,
+      package: parcelFor(q.lines, byId),
+      history: [{ at: now, status: 'pending', note: 'Order placed' }]
+    };
+
+    // ==================== Payment part to be integrated ====================
+    // Until then the order is just saved; the admin collects payment and marks it paid by hand.
+    // The Razorpay version created a payment order here:
+    /*
+    if (config.razorpay.enabled) {
+      try {
+        const rp = await createRazorpayOrder({ amountRupees: order.total, receipt: order.id, notes: { orderId: order.id } });
+        order.razorpayOrderId = rp.id;
+        razorpay = { keyId: config.razorpay.keyId, orderId: rp.id, amount: rp.amount, currency: rp.currency };
+      } catch (err) {
+        console.error(err);
+        return res.status(502).json({ error: 'Payment service is unavailable right now. Please try again in a few minutes.' });
+      }
+    }
+    */
+    const razorpay = null;
+
+    await db.orders.create(order);
+    // account: 'signed-in' | 'created' | 'created-guest' | 'claimed' | 'existing' | 'none' (see accountForCheckout).
+    res.status(201).json({ id: order.id, token: order.token, total: order.total, razorpay, account: account.status });
+  }));
+
+  // An order can be opened with the private token issued at checkout, from the account it belongs
+  // to, or by the admin.
+  async function loadOrderForCustomer(req, res) {
+    const order = await db.orders.get(req.params.id);
+    const token = String(req.query.token || req.body?.token || '');
+    const user = order && (await currentUser(req));
+    const ok = order && (safeEqual(token, order.token) || user?.role === 'admin' || ownsOrder(user, order));
+    if (!ok) { res.status(404).json({ error: 'Order not found.' }); return null; }
+    return order;
+  }
+
+  api.get('/orders/:id', route(async (req, res) => {
+    const order = await loadOrderForCustomer(req, res);
+    if (order) res.json(publicOrder(order));
+  }));
+
+  // ==================== Payment part to be integrated ====================
+  // Payment success callback. The Razorpay version verified the signature before marking the order paid:
+  /*
+  api.post('/orders/:id/pay', route(async (req, res) => {
+    const order = await loadOrderForCustomer(req, res);
+    if (!order) return;
+    if (order.paymentStatus === 'paid') return res.json(publicOrder(order));
+    const { razorpay_order_id: orderId, razorpay_payment_id: paymentId, razorpay_signature: signature } = req.body || {};
+    if (!config.razorpay.enabled || orderId !== order.razorpayOrderId || !verifyPaymentSignature({ orderId, paymentId, signature })) {
+      return res.status(400).json({ error: 'Payment could not be verified. If money was deducted, contact us with your order number.' });
+    }
+    const updated = await db.orders.update(order.id, {
+      paymentStatus: 'paid', status: 'confirmed', razorpayPaymentId: paymentId,
+      history: [...order.history, { at: nowIst(), status: 'confirmed', note: `Paid online (${paymentId})` }]
+    });
+    res.json(publicOrder(updated));
+  }));
+  */
+
   // Shiprocket tracking webhook (Shiprocket > Settings > API > Webhooks). The URL must not contain
   // the word "shiprocket", hence the neutral path. Always answers 200 so Shiprocket doesn't retry forever.
   api.post('/delivery-updates', route(async (req, res) => {
-    const key = String(req.get('x-api-key') || '');
     const expected = config.shiprocket.webhookToken;
-    if (!expected || key.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(key), Buffer.from(expected))) {
+    if (!expected || !safeEqual(String(req.get('x-api-key') || ''), expected)) {
       return res.status(401).json({ error: 'Unauthorized.' });
     }
     const { order_id: orderId, awb, current_status: status } = req.body || {};
@@ -263,32 +269,39 @@ export function createApp(db, siteStore, settingsStore = createSettingsStore(db)
     res.json({ ok: true });
   }));
 
-  // ---------------- Admin API ----------------
+  // ======================= Admin API =======================
   const admin = express.Router();
-  // The old shared-password login is gone: the admin signs in with their account (POST /api/auth/login).
+
   admin.get('/me', route(async (req, res) => {
     const user = await currentUser(req);
     res.json({ admin: user?.role === 'admin', signedIn: Boolean(user), enabled: (await db.users.list()).some((u) => u.role === 'admin') });
   }));
   admin.use(requireAdmin);
 
-  // Accounts with their group (read-only list; passwords are never sent).
+  // ---------- Customers (read-only; passwords are never sent) ----------
   admin.get('/users', route(async (req, res) => {
     const counts = await db.orders.countByUser();
     res.json((await db.users.list())
-      .map((u) => ({ id: u.id, name: u.name, phone: u.phone, role: u.role, createdAt: u.createdAt, orders: counts.get(u.id) || 0 }))
+      .map((u) => ({ id: u.id, name: u.name, phone: u.phone, email: u.email || '', role: u.role, hasPassword: Boolean(u.passwordHash), createdAt: u.createdAt, orders: counts.get(u.id) || 0 }))
       .sort((a, b) => (a.role === b.role ? b.createdAt.localeCompare(a.createdAt) : a.role === 'admin' ? -1 : 1)));
   }));
 
   admin.get('/groups', route(async (req, res) => res.json(await db.groups.list())));
 
+  // ---------- Orders ----------
+  async function findOrder(req, res) {
+    const order = await db.orders.get(req.params.id);
+    if (!order) res.status(404).json({ error: 'Order not found.' });
+    return order;
+  }
+
   admin.get('/orders', route(async (req, res) => {
-    res.json((await db.orders.list()).map(({ token, ...o }) => o));
+    res.json((await db.orders.list()).map(adminOrder));
   }));
 
   admin.patch('/orders/:id', route(async (req, res) => {
-    const order = await db.orders.get(req.params.id);
-    if (!order) return res.status(404).json({ error: 'Order not found.' });
+    const order = await findOrder(req, res);
+    if (!order) return;
     const { status, paymentStatus, note } = req.body || {};
     const changes = {};
     if (status !== undefined) {
@@ -306,25 +319,19 @@ export function createApp(db, siteStore, settingsStore = createSettingsStore(db)
       try { await shiprocket.cancel(order.shipment.orderId); changes.shipment = { ...order.shipment, status: 'CANCELED' }; courierNote = ' · Shiprocket order cancelled'; }
       catch (err) { console.error(err); courierNote = ' · Could not cancel on Shiprocket, cancel it there'; }
     }
-    // Cancelling puts the items back in stock (once).
-    if (changes.status === 'cancelled' && order.status !== 'cancelled' && !order.stockRestored) {
-      await db.products.releaseStock(order.items.map(({ id, qty }) => ({ id, qty })));
-      changes.stockRestored = true;
-    }
     const entry = { at: nowIst(), status: changes.status || order.status, note: (typeof note === 'string' && note.trim() ? note.trim().slice(0, 300) : 'Updated by admin') + courierNote };
-    const { token, ...updated } = await db.orders.update(order.id, { ...changes, history: [...order.history, entry] });
-    res.json(updated);
+    res.json(adminOrder(await db.orders.update(order.id, { ...changes, history: [...order.history, entry] })));
   }));
 
   // Send an order to Shiprocket: create it, assign a courier (AWB), book the pickup, get the label.
   // Safe to press again after a failure: finished steps are skipped.
   admin.post('/orders/:id/ship', route(async (req, res) => {
-    let order = await db.orders.get(req.params.id);
-    if (!order) return res.status(404).json({ error: 'Order not found.' });
+    let order = await findOrder(req, res);
+    if (!order) return;
     if (!shiprocket.enabled) return res.status(400).json({ error: 'Shiprocket is not set up. Add SHIPROCKET_EMAIL and SHIPROCKET_PASSWORD to .env and restart.' });
     if (order.status === 'cancelled') return res.status(400).json({ error: 'This order is cancelled.' });
-    if (order.status === 'pending' || !['paid', 'cod'].includes(order.paymentStatus)) {
-      return res.status(400).json({ error: 'Only confirmed orders that are paid (or cash on delivery) can be shipped. Update the payment first.' });
+    if (order.status === 'pending' || order.paymentStatus !== 'paid') {
+      return res.status(400).json({ error: 'Only confirmed, paid orders can be shipped. Update the payment first.' });
     }
     const had = order.shipment;
     const save = async (shipment) => { order = await db.orders.update(order.id, { shipment }); };
@@ -335,23 +342,23 @@ export function createApp(db, siteStore, settingsStore = createSettingsStore(db)
     if (sh.awb && !had.awb) {
       order = await db.orders.update(order.id, { history: [...order.history, { at: nowIst(), status: order.status, note: `Sent to Shiprocket · ${sh.courierName || 'Courier'} AWB ${sh.awb}` }] });
     }
-    const { token, ...out } = order;
-    res.status(error ? 502 : 200).json(error ? { error, order: out } : out);
+    res.status(error ? 502 : 200).json(error ? { error, order: adminOrder(order) } : adminOrder(order));
   }));
 
   // Fetch the latest courier status from Shiprocket (in case a webhook was missed).
   admin.post('/orders/:id/track', route(async (req, res) => {
-    const order = await db.orders.get(req.params.id);
-    if (!order) return res.status(404).json({ error: 'Order not found.' });
+    const order = await findOrder(req, res);
+    if (!order) return;
     if (!order.shipment.awb) return res.status(400).json({ error: 'This order has no AWB yet.' });
     let status;
     try { status = await shiprocket.track(order.shipment.awb); }
     catch (err) { return res.status(502).json({ error: err instanceof ShiprocketError ? err.message : 'Could not reach Shiprocket.' }); }
-    const { token, ...out } = await applyCourierStatus(order, status);
-    res.json(out);
+    res.json(adminOrder(await applyCourierStatus(order, status)));
   }));
 
-  admin.get('/products', route(async (req, res) => res.json(await db.products.list())));
+  // ---------- Products ----------
+  const fieldErrors = (res, fields) => res.status(400).json({ error: 'Please fix the highlighted fields.', fields });
+  const skuTaken = async (sku, exceptId) => (await db.products.list()).some((p) => p.id !== exceptId && p.sku === sku);
 
   // Removes media files that a product no longer lists (ignores files still used elsewhere).
   async function deleteUnusedMedia(before, after = []) {
@@ -365,31 +372,30 @@ export function createApp(db, siteStore, settingsStore = createSettingsStore(db)
     }
   }
 
+  admin.get('/products', route(async (req, res) => res.json(await db.products.list())));
+
   admin.post('/products', route(async (req, res) => {
     const v = validateProduct(req.body);
-    if (v.errors) return res.status(400).json({ error: 'Please fix the highlighted fields.', fields: v.errors });
+    if (v.errors) return fieldErrors(res, v.errors);
     const all = await db.products.list();
     const nextNum = all.reduce((m, p) => Math.max(m, Number(String(p.id).replace(/\D/g, '')) || 0), 0) + 1;
     const id = `AR-${String(nextNum).padStart(3, '0')}`;
     const sku = v.value.sku || id;
-    if (all.some((p) => p.sku === sku)) return res.status(400).json({ error: 'Please fix the highlighted fields.', fields: { sku: 'Another product already uses this SKU.' } });
-    const product = { id, category: 'Rudraksha', ...v.value, sku, slug: slugify(v.value.name) };
-    res.status(201).json(await db.products.create(product));
+    if (await skuTaken(sku)) return fieldErrors(res, { sku: 'Another product already uses this SKU.' });
+    res.status(201).json(await db.products.create({ id, category: 'Rudraksha', ...v.value, sku, slug: slugify(v.value.name) }));
   }));
 
   admin.patch('/products/:id', route(async (req, res) => {
     const current = await db.products.get(req.params.id);
     if (!current) return res.status(404).json({ error: 'Product not found.' });
     const v = validateProduct(req.body, { partial: true });
-    if (v.errors) return res.status(400).json({ error: 'Please fix the highlighted fields.', fields: v.errors });
+    if (v.errors) return fieldErrors(res, v.errors);
     if (v.value.name) v.value.slug = slugify(v.value.name);
     if ('sku' in v.value) {
       v.value.sku = v.value.sku || current.id;
-      if ((await db.products.list()).some((p) => p.id !== current.id && p.sku === v.value.sku)) {
-        return res.status(400).json({ error: 'Please fix the highlighted fields.', fields: { sku: 'Another product already uses this SKU.' } });
-      }
+      if (await skuTaken(v.value.sku, current.id)) return fieldErrors(res, { sku: 'Another product already uses this SKU.' });
     }
-    const updated = await db.products.update(req.params.id, v.value);
+    const updated = await db.products.update(current.id, v.value);
     if (v.value.media) await deleteUnusedMedia(current.media, updated.media);
     res.json(updated);
   }));
@@ -414,7 +420,7 @@ export function createApp(db, siteStore, settingsStore = createSettingsStore(db)
     res.status(201).json(r.item);
   }));
 
-  // ---------------- Store settings (fees, contact, coupons) ----------------
+  // ---------- Store settings (contact details) ----------
   admin.get('/settings', (req, res) => res.json(settingsStore.get()));
 
   admin.put('/settings', route(async (req, res) => {
@@ -423,49 +429,46 @@ export function createApp(db, siteStore, settingsStore = createSettingsStore(db)
     res.json(await settingsStore.save(v.value));
   }));
 
-  // ---------------- Website editor ----------------
+  // ---------- Website editor ----------
+  const siteState = () => ({ site: siteStore.get(), history: siteStore.history() });
+
   admin.get('/site', (req, res) => {
-    res.json({
-      site: siteStore.get(),
-      defaults: DEFAULTS,
-      history: siteStore.history(),
-      options: { headingFonts: HEADING_FONTS, bodyFonts: BODY_FONTS, icons: TRUST_ICONS }
-    });
+    res.json({ ...siteState(), defaults: DEFAULTS, options: { headingFonts: HEADING_FONTS, bodyFonts: BODY_FONTS, icons: TRUST_ICONS } });
   });
 
   admin.put('/site', route(async (req, res) => {
     const v = validateSite(req.body);
     if (v.error) return res.status(400).json({ error: v.error, field: v.field });
+    const stale = findRetiredPlaceholder(v.value);
+    if (stale) return res.status(400).json({ error: 'Shipping amounts are no longer used. Remove {freeShippingOver} or {shippingFee} from this text.', field: stale });
     await siteStore.save(v.value, 'Before save');
-    res.json({ site: siteStore.get(), history: siteStore.history() });
+    res.json(siteState());
   }));
 
   admin.post('/site/restore', route(async (req, res) => {
-    const site = await siteStore.restore(String(req.body?.id || ''));
-    if (!site) return res.status(404).json({ error: 'That version no longer exists.' });
-    res.json({ site, history: siteStore.history() });
+    if (!(await siteStore.restore(String(req.body?.id || '')))) return res.status(404).json({ error: 'That version no longer exists.' });
+    res.json(siteState());
   }));
 
   admin.post('/site/reset', route(async (req, res) => {
     await siteStore.reset();
-    res.json({ site: siteStore.get(), history: siteStore.history() });
+    res.json(siteState());
   }));
 
   app.use('/api/admin', admin);
   app.use('/api', api);
   app.use('/api', (req, res) => res.status(404).json({ error: 'Not found.' }));
 
-  // ---------------- Product photos and videos saved on this server ----------------
-  // (Website images such as the logo and hero background are in frontend/assets with the code.)
-  // Range requests are supported, so videos can be scrubbed.
+  // ======================= Files and pages =======================
+  // Product photos and videos saved on this server. (Website images such as the logo and hero
+  // background are in frontend/assets with the code.) Range requests let videos be scrubbed.
   app.use('/uploads', express.static(media.localDir, {
     maxAge: '30d', immutable: true, fallthrough: false,
     setHeaders: (res) => res.set('Content-Security-Policy', "default-src 'none'; img-src 'self'; media-src 'self'")
   }));
 
-  // ---------------- Storefront pages (themed on the server) ----------------
-  // Each page gets the current theme, fonts and site content injected, so there's no flash of
-  // default styles. The admin page is served as-is so a bad colour choice can't make it unusable.
+  // Storefront pages get the current theme, fonts and site content injected, so there's no flash
+  // of default styles. The admin page is served as-is so a bad colour choice can't make it unusable.
   const escHtml = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   // JSON safe to embed in a <script> tag (no '</script>' breakout, no raw line separators).
   const LINE_SEP = String.fromCharCode(0x2028); const PARA_SEP = String.fromCharCode(0x2029);
@@ -479,9 +482,7 @@ export function createApp(db, siteStore, settingsStore = createSettingsStore(db)
       pageCache.set(name, html);
     }
     const site = siteStore.get();
-    // Fee amounts let texts like "{codFee} handling fee" render before the API has loaded.
-    const shop = { freeShippingOver: config.shop.freeShippingOver, shippingFee: config.shop.shippingFee, codFee: config.shop.codFee };
-    const head = `<style id="site-theme">${themeCss(site.theme)}</style>\n<script>window.SITE=${safeJson(site)};window.SHOP=${safeJson(shop)};</script>\n`;
+    const head = `<style id="site-theme">${themeCss(site.theme)}</style>\n<script>window.SITE=${safeJson(site)};</script>\n`;
     html = html
       .replace(/https:\/\/fonts\.googleapis\.com\/css2\?[^"]+/, escHtml(fontsUrl(site.theme)))
       .replace('</head>', `${head}</head>`);
@@ -506,7 +507,7 @@ export function createApp(db, siteStore, settingsStore = createSettingsStore(db)
     res.status(404).type('html').send((await renderPage('404')) || 'Not found');
   }));
 
-  // ---------------- Errors ----------------
+  // ======================= Errors =======================
   // eslint-disable-next-line no-unused-vars
   app.use((err, req, res, next) => {
     if (err instanceof PricingError) return res.status(err.status).json({ error: err.message });

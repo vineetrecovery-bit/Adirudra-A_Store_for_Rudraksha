@@ -40,7 +40,7 @@ export const DEFAULTS = {
     radius: 0
   },
   brand: { name: 'ADIRUDRA', logo: 'assets/logo.png' },
-  announcement: { enabled: false, text: 'Free shipping on orders over {freeShippingOver} · Every bead lab certified', link: 'shop.html' },
+  announcement: { enabled: false, text: 'Free shipping across India · Every bead lab certified', link: 'shop.html' },
   nav: { home: 'Home', shop: 'Shop all', malas: 'Malas', bracelets: 'Bracelets', authenticity: 'Authenticity', searchPlaceholder: 'Search by mukhi, origin, mala, bracelet…' },
   seo: {
     title: 'Adirudra — Authentic Rudraksha Store',
@@ -58,9 +58,9 @@ export const DEFAULTS = {
   trust: {
     items: [
       { icon: 'shield', title: 'Lab certified', text: 'Certificate with every bead' },
-      { icon: 'truck', title: 'Free shipping', text: 'On orders over {freeShippingOver}' },
+      { icon: 'truck', title: 'Free shipping', text: 'On every order across India' },
       { icon: 'return', title: '7-day returns', text: "If it isn't right, send it back" },
-      { icon: 'card', title: 'Secure payment', text: 'UPI, cards & cash on delivery' }
+      { icon: 'card', title: 'Secure payment', text: 'UPI, cards & netbanking' }
     ]
   },
   categories: {
@@ -89,7 +89,7 @@ export const DEFAULTS = {
     items: [
       { q: 'How long does delivery take?', a: 'Orders ship within 1–2 working days and arrive in 3–7 days across India.' },
       { q: 'What is the return policy?', a: 'Unworn items can be returned within 7 days of delivery for a full refund.' },
-      { q: 'Is cash on delivery available?', a: 'Yes, on all orders, with a small handling fee of {codFee}.' }
+      { q: 'How do I pay?', a: 'Pay securely online at checkout with UPI, cards, netbanking or wallets.' }
     ]
   },
   footer: {
@@ -99,8 +99,7 @@ export const DEFAULTS = {
     copyright: 'Adirudra. All rights reserved.',
     note: 'Prices include GST'
   },
-  // Text on the other storefront pages. {freeShippingOver}, {shippingFee} and {codFee} are replaced
-  // with the amounts from Admin > Settings; order texts also accept {name}, {email}, {phone}, {total}.
+  // Text on the other storefront pages. Order texts can use {name}, {email}, {phone} and {total}.
   pages: {
     shop: {
       title: 'The collection', intro: 'Authentic Rudraksha beads, malas, bracelets and pendants — every piece certified.',
@@ -122,15 +121,12 @@ export const DEFAULTS = {
       title: 'Checkout', contactHeading: 'Contact', addressHeading: 'Delivery address', paymentHeading: 'Payment',
       onlineTitle: 'UPI / Cards / Netbanking', onlineText: 'Pay securely online with Razorpay: UPI, cards, netbanking or wallets.',
       onlineTextNoGateway: "We'll send a secure payment link to your phone and email once the order is placed.",
-      codTitle: 'Cash on delivery', codText: 'Pay when your order arrives. {codFee} handling fee.',
-      whatsappTitle: 'Confirm on WhatsApp', whatsappText: 'Send your order to us on WhatsApp and pay however you prefer.',
+      accountNote: 'We save your details to an account under this mobile number. Add a password to sign in later and see your orders.',
       summaryTitle: 'Your order'
     },
     order: {
       thanks: 'Thank you, {name}', placedTitle: 'Your order is placed.', reservedTitle: 'Your order is reserved.', cancelledTitle: 'This order was cancelled.',
       paidText: "Payment received — thank you. We'll email {email} when it ships.",
-      codText: 'Your order is confirmed. Please keep {total} ready when it arrives.',
-      whatsappText: "Send us the WhatsApp message we opened and we'll confirm payment and delivery with you there.",
       payNowText: "Your payment hasn't gone through yet. Complete it below to confirm your order.",
       payLinkText: "We'll send a secure payment link to {phone} and {email} shortly. Your order ships once payment is received.",
       cancelledText: 'If you have questions, contact us with your order number.',
@@ -232,9 +228,37 @@ function clean(def, input, keyPath) {
 // that still point at it are moved to the new file.
 const RETIRED_LOGOS = ['assets/logo.svg', '/assets/logo.svg'];
 
+// Shipping charges and the free-shipping threshold were removed, so the {freeShippingOver} and
+// {shippingFee} placeholders no longer exist. Saved texts still using the old defaults get the new
+// ones. Other texts that still mention them are refused when the admin saves (see app.js), but are
+// kept when loading, so one stale word never resets the whole saved design.
+const RETIRED_TEXTS = new Map([
+  ['Free shipping on orders over {freeShippingOver} · Every bead lab certified', DEFAULTS.announcement.text],
+  ['On orders over {freeShippingOver}', DEFAULTS.trust.items[1].text]
+]);
+const RETIRED_PLACEHOLDER = /\{(freeShippingOver|shippingFee|codFee)\}/;
+
+function retireTexts(value) {
+  if (typeof value === 'string') return RETIRED_TEXTS.get(value) ?? value;
+  if (Array.isArray(value)) return value.map(retireTexts);
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, retireTexts(v)]));
+  return value;
+}
+
+export function findRetiredPlaceholder(value, keyPath = '') {
+  if (typeof value === 'string') return RETIRED_PLACEHOLDER.test(value) ? keyPath : null;
+  if (value && typeof value === 'object') {
+    for (const [k, v] of Object.entries(value)) {
+      const hit = findRetiredPlaceholder(v, keyPath ? `${keyPath}.${k}` : k);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
 export function validateSite(input) {
   try {
-    const value = clean(DEFAULTS, input, '');
+    const value = retireTexts(clean(DEFAULTS, input, ''));
     if (RETIRED_LOGOS.includes(value.brand.logo)) value.brand.logo = DEFAULTS.brand.logo;
     return { value };
   } catch (err) {

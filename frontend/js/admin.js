@@ -8,9 +8,8 @@
   const date = (iso) => new Date(iso).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' });
 
   const STATUSES = ['pending', 'confirmed', 'shipped', 'delivered', 'cancelled'];
-  const PAYMENT_STATUSES = ['unpaid', 'paid', 'cod', 'refunded'];
-  const PAYMENT_LABEL = { upi: 'Online', cod: 'COD', whatsapp: 'WhatsApp' };
-  const cap = (s) => (s === 'cod' ? 'COD' : s.charAt(0).toUpperCase() + s.slice(1));
+  const PAYMENT_STATUSES = ['unpaid', 'paid', 'refunded'];
+  const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
   let orders = [];
   let products = [];
@@ -52,6 +51,7 @@
   window.Admin = { showLogin };
 
   // ---------- Customers ----------
+  // Accounts come from sign-up or are made automatically at checkout; "Guest" = no password set yet.
   let customers = [];
   async function loadCustomers() { customers = await api('/users'); renderCustomers(); }
   function renderCustomers() {
@@ -61,18 +61,19 @@
       ['Customers', users.length],
       ['New this week', users.filter((u) => Date.parse(u.createdAt) > weekAgo).length],
       ['Have ordered', users.filter((u) => u.orders > 0).length],
-      ['Admin accounts', customers.length - users.length]
+      ['Guest only (no password)', users.filter((u) => !u.hasPassword).length]
     ].map(([k, v]) => `<div class="stat"><span>${k}</span><strong>${v}</strong></div>`).join('');
     const q = $('#customerSearch').value.trim().toLowerCase();
-    const list = customers.filter((u) => !q || `${u.name} ${u.phone}`.toLowerCase().includes(q));
-    $('#customersTable').innerHTML = `<thead><tr><th>Name</th><th>Mobile</th><th>Group</th><th>Joined</th><th class="num">Orders</th></tr></thead>
+    const list = customers.filter((u) => !q || `${u.name} ${u.phone} ${u.email}`.toLowerCase().includes(q));
+    $('#customersTable').innerHTML = `<thead><tr><th>Name</th><th>Mobile</th><th>Email</th><th>Group</th><th>Joined</th><th class="num">Orders</th></tr></thead>
       <tbody>${list.length ? list.map((u) => `<tr>
         <td>${esc(u.name)}</td>
         <td><a href="tel:+91${esc(u.phone)}">+91 ${esc(u.phone)}</a></td>
-        <td>${u.role === 'admin' ? '<strong>Admin</strong>' : 'Customer'}</td>
+        <td>${u.email ? `<a href="mailto:${esc(u.email)}">${esc(u.email)}</a>` : '<span class="muted">—</span>'}</td>
+        <td>${u.role === 'admin' ? '<strong>Admin</strong>' : u.hasPassword ? 'Customer' : 'Customer <span class="muted">(guest)</span>'}</td>
         <td>${new Date(u.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' })}</td>
         <td class="num">${u.orders}</td>
-      </tr>`).join('') : '<tr><td colspan="5" class="muted">No customers yet.</td></tr>'}</tbody>`;
+      </tr>`).join('') : '<tr><td colspan="6" class="muted">No customers yet.</td></tr>'}</tbody>`;
   }
 
   async function showApp() {
@@ -103,7 +104,7 @@
 
   function renderOrders() {
     const live = orders.filter((o) => o.status !== 'cancelled');
-    const revenue = live.filter((o) => o.paymentStatus === 'paid' || (o.paymentStatus === 'cod' && o.status === 'delivered')).reduce((s, o) => s + o.total, 0);
+    const revenue = live.filter((o) => o.paymentStatus === 'paid').reduce((s, o) => s + o.total, 0);
     $('#stats').innerHTML = [
       ['Orders', orders.length],
       ['To ship', live.filter((o) => o.status === 'confirmed').length],
@@ -115,27 +116,25 @@
     const st = $('#statusFilter').value;
     const list = orders.filter((o) => (!st || o.status === st) && (!q || [o.id, o.customer.name, o.customer.phone, o.customer.email, o.customer.city].join(' ').toLowerCase().includes(q)));
 
-    $('#ordersTable').innerHTML = `<thead><tr><th>Order</th><th>Date</th><th>Customer</th><th>Items</th><th class="num">Total</th><th>Method</th><th>Payment</th><th>Status</th></tr></thead>
+    $('#ordersTable').innerHTML = `<thead><tr><th>Order</th><th>Date</th><th>Customer</th><th>Items</th><th class="num">Total</th><th>Payment</th><th>Status</th></tr></thead>
       <tbody>${list.length ? list.map((o) => `<tr>
         <td><button class="row-link" type="button" data-order="${esc(o.id)}">${esc(o.id)}</button></td>
         <td>${esc(date(o.createdAt))}</td>
         <td>${esc(o.customer.name)}<br><span class="muted">${esc(o.customer.city)}</span></td>
         <td>${o.items.reduce((s, i) => s + i.qty, 0)}</td>
         <td class="num">${money(o.total)}</td>
-        <td>${esc(PAYMENT_LABEL[o.payment] || o.payment)}</td>
         <td>${paymentPill(o)}</td>
         <td><select class="select" data-status="${esc(o.id)}" aria-label="Status for ${esc(o.id)}"${o.status === 'cancelled' ? ' disabled' : ''}>${STATUSES.map((s) => `<option value="${s}"${s === o.status ? ' selected' : ''}>${cap(s)}</option>`).join('')}</select></td>
-      </tr>`).join('') : `<tr><td class="empty" colspan="8">${orders.length ? 'No orders match.' : 'No orders yet. They will appear here as customers check out.'}</td></tr>`}</tbody>`;
+      </tr>`).join('') : `<tr><td class="empty" colspan="7">${orders.length ? 'No orders match.' : 'No orders yet. They will appear here as customers check out.'}</td></tr>`}</tbody>`;
   }
 
   async function updateOrder(id, changes) {
     const current = orders.find((o) => o.id === id);
-    if (changes.status === 'cancelled' && current?.status !== 'cancelled' && !confirm(`Cancel order ${id}? Its items will be returned to stock. This can't be undone.`)) { renderOrders(); return null; }
+    if (changes.status === 'cancelled' && current?.status !== 'cancelled' && !confirm(`Cancel order ${id}? This can't be undone.`)) { renderOrders(); return null; }
     try {
       const updated = await api(`/orders/${encodeURIComponent(id)}`, { method: 'PATCH', body: changes });
       orders = orders.map((o) => (o.id === id ? updated : o));
       renderOrders();
-      if (changes.status === 'cancelled') loadProducts();
       toast(`Order ${id} updated`);
       return updated;
     } catch (err) { toast(err.message); renderOrders(); return null; }
@@ -145,7 +144,7 @@
   function shippingPanel(o) {
     const sh = o.shipment || {};
     if (o.status === 'cancelled' && !sh.awb) return '';
-    const canShip = o.status !== 'pending' && ['paid', 'cod'].includes(o.paymentStatus);
+    const canShip = o.status !== 'pending' && o.paymentStatus === 'paid';
     const unfinished = sh.shipmentId && (!sh.awb || !sh.pickupScheduledAt || !sh.labelUrl);
     const body = sh.awb
       ? `<p style="margin:0 0 10px"><strong>${esc(sh.courierName || 'Courier')}</strong> · AWB <strong>${esc(sh.awb)}</strong>${sh.status ? ` · <span class="pill">${esc(sh.status)}</span>` : ''}</p>
@@ -154,7 +153,7 @@
            ${sh.labelUrl ? `<a class="text-link" href="${esc(sh.labelUrl)}" target="_blank" rel="noopener">Print label</a>` : ''}
            ${o.status !== 'cancelled' ? '<button class="text-link" type="button" id="trackBtn">Refresh status</button>' : ''}
          </p>`
-      : `<p class="muted" style="margin:0 0 10px">${canShip ? 'Creates the order in Shiprocket, assigns the recommended courier, books a pickup and makes the label.' : 'Confirm the order and its payment (paid or COD) before shipping.'}</p>`;
+      : `<p class="muted" style="margin:0 0 10px">${canShip ? 'Creates the order in Shiprocket, assigns the recommended courier, books a pickup and makes the label.' : 'Confirm the order and mark it paid before shipping.'}</p>`;
     const button = (!sh.awb || unfinished) && o.status !== 'cancelled'
       ? `<button class="button button--dark" type="button" id="shipBtn"${canShip ? '' : ' disabled'} style="margin-top:12px">${unfinished ? 'Finish Shiprocket steps' : 'Ship with Shiprocket'}</button>` : '';
     return `<div class="ship-box"><h3 class="kicker" style="margin:0 0 10px">Shipping</h3>${body}${button}</div>`;
@@ -190,9 +189,8 @@
       </div>
       ${o.items.map((i) => `<div class="summary-row"><span>${esc(i.name)} <span class="muted">(${esc(i.id)})</span> × ${i.qty}</span><span>${money(i.total)}</span></div>`).join('')}
       ${o.discount ? `<div class="summary-row"><span>Discount (${esc(o.coupon)})</span><span class="discount">−${money(o.discount)}</span></div>` : ''}
-      <div class="summary-row"><span>Shipping</span><span>${o.shipping ? money(o.shipping) : 'Free'}</span></div>
-      ${o.codFee ? `<div class="summary-row"><span>COD fee</span><span>${money(o.codFee)}</span></div>` : ''}
-      <div class="summary-row summary-row--total"><span>Total · ${esc(PAYMENT_LABEL[o.payment])}</span><span>${money(o.total)}</span></div>
+      ${o.shipping ? `<div class="summary-row"><span>Shipping</span><span>${money(o.shipping)}</span></div>` : ''}
+      <div class="summary-row summary-row--total"><span>Total</span><span>${money(o.total)}</span></div>
       ${o.razorpayPaymentId ? `<p class="muted" style="font-size:12px">Razorpay payment: ${esc(o.razorpayPaymentId)}</p>` : ''}
       ${shippingPanel(o)}
       <form class="update-row" id="orderUpdate">
@@ -220,13 +218,12 @@
   async function loadProducts() { products = await api('/products'); renderProducts(); }
 
   function renderProducts() {
-    $('#productsTable').innerHTML = `<thead><tr><th>ID</th><th>Product</th><th>Type</th><th class="num">Price (₹)</th><th class="num">Stock</th><th>Featured</th><th>Visible</th><th></th></tr></thead>
+    $('#productsTable').innerHTML = `<thead><tr><th>ID</th><th>Product</th><th>Type</th><th class="num">Price (₹)</th><th>Featured</th><th>Visible</th><th></th></tr></thead>
       <tbody>${products.map((p) => `<tr class="${p.active === false ? 'dim' : ''}" data-row="${esc(p.id)}">
         <td>${esc(p.id)}</td>
         <td><strong>${esc(p.name)}</strong><br><span class="muted">${esc(p.origin)} · ${esc(p.rarity)}</span></td>
         <td>${esc(p.type)}</td>
         <td class="num"><input class="input" type="number" min="1" value="${p.price}" data-field="price" aria-label="Price for ${esc(p.name)}"></td>
-        <td class="num"><input class="input" type="number" min="0" value="${p.stock}" data-field="stock" aria-label="Stock for ${esc(p.name)}" style="width:70px${p.stock === 0 ? ';border-color:var(--danger)' : ''}"></td>
         <td><input type="checkbox" data-field="featured"${p.featured ? ' checked' : ''} aria-label="Featured"></td>
         <td><input type="checkbox" data-field="active"${p.active !== false ? ' checked' : ''} aria-label="Visible in store"></td>
         <td><div class="row-actions"><button class="row-link" type="button" data-edit="${esc(p.id)}">Edit</button><button class="row-link" type="button" data-delete="${esc(p.id)}" style="color:var(--danger)">Delete</button></div></td>

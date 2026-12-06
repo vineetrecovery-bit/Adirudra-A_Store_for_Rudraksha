@@ -66,7 +66,6 @@ export function validateProduct(input = {}, { partial = false } = {}) {
 
   if (need('name')) { out.name = str(input.name, 120); if (out.name.length < 2) errors.name = 'Name is required.'; }
   if (need('price')) { out.price = Math.round(Number(input.price)); if (!Number.isFinite(out.price) || out.price < 1) errors.price = 'Price must be at least ₹1.'; }
-  if (need('stock')) { out.stock = Math.floor(Number(input.stock)); if (!Number.isFinite(out.stock) || out.stock < 0) errors.stock = 'Stock must be 0 or more.'; }
   if (need('type')) { out.type = str(input.type); if (!PRODUCT_TYPES.includes(out.type)) errors.type = `Type must be one of: ${PRODUCT_TYPES.join(', ')}.`; }
   if (need('mukhi')) { out.mukhi = Math.floor(Number(input.mukhi)); if (!Number.isFinite(out.mukhi) || out.mukhi < 1 || out.mukhi > 30) errors.mukhi = 'Mukhi must be 1–30.'; }
   if (need('rarity')) { out.rarity = str(input.rarity) || 'Common'; if (!RARITIES.includes(out.rarity)) errors.rarity = `Rarity must be one of: ${RARITIES.join(', ')}.`; }

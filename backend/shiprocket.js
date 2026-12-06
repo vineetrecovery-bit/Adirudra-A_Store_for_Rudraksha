@@ -51,12 +51,11 @@ export function orderPayload(o, pickupLocation) {
     billing_phone: c.phone,
     shipping_is_billing: !o.shippingAddress,
     order_items: o.items.map((i) => ({ name: i.name, sku: i.sku || i.id, units: i.qty, selling_price: i.price, hsn: i.hsn || '' })),
-    payment_method: o.payment === 'cod' && o.paymentStatus !== 'paid' ? 'COD' : 'Prepaid',
-    // Shiprocket's total = sub_total + shipping_charges + transaction_charges − total_discount,
-    // which matches our order total (and is the amount collected on COD).
+    // Orders are paid online before they ship.
+    payment_method: 'Prepaid',
+    // Shiprocket's total = sub_total + shipping_charges − total_discount, which matches our order total.
     sub_total: o.subtotal,
     shipping_charges: o.shipping,
-    transaction_charges: o.codFee,
     total_discount: o.discount,
     length: o.package.lengthCm,
     breadth: o.package.breadthCm,

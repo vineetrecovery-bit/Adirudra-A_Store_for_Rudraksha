@@ -281,12 +281,6 @@ h1, h2, h3 { line-height: 1.05; }
 .summary-row { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; font-size: 14px; font-variant-numeric: tabular-nums; }
 .summary-row--total { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 16px; font-size: 18px; font-weight: 600; }
 .summary-row .discount { color: var(--success); }
-.coupon { display: flex; gap: 8px; margin: 16px 0 6px; }
-.coupon .input { min-height: 42px; }
-.coupon .button { min-height: 42px; padding: 8px 14px; }
-.coupon-msg { font-size: 12px; min-height: 18px; margin-bottom: 10px; }
-.coupon-msg.ok { color: var(--success); }
-.coupon-msg.err { color: var(--danger); }
 .ship-note { font-size: 12px; color: var(--muted); margin: 6px 0 18px; }
 .summary .button + .text-link { display: block; text-align: center; margin-top: 14px; }
 
@@ -304,9 +298,7 @@ h1, h2, h3 { line-height: 1.05; }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .form-grid .full { grid-column: 1 / -1; }
 .pay-options { display: flex; flex-direction: column; gap: 10px; }
-.pay-option { display: flex; gap: 14px; align-items: flex-start; padding: 16px; border: 1px solid var(--line-strong); background: var(--surface); cursor: pointer; }
-.pay-option:has(input:checked) { border-color: var(--walnut); box-shadow: inset 0 0 0 1px var(--walnut); }
-.pay-option input { margin-top: 3px; accent-color: var(--walnut); width: 16px; height: 16px; }
+.pay-option { display: flex; gap: 14px; align-items: flex-start; padding: 16px; border: 1px solid var(--walnut); box-shadow: inset 0 0 0 1px var(--walnut); background: var(--surface); }
 .pay-option strong { display: block; font-size: 14px; }
 .pay-option span { color: var(--muted); font-size: 12px; }
 

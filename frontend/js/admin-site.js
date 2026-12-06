@@ -80,7 +80,6 @@
       { type: 'range', path: 'theme.radius', label: 'Corner rounding', min: 0, max: 24, unit: 'px' }
     ] },
     { id: 'brand', title: 'Brand & announcement bar', fields: [
-      { type: 'note', text: 'Tip: in any text you can write {freeShippingOver}, {shippingFee} or {codFee} to show the current amount from Settings.' },
       text('brand.name', 'Store name (header & footer)'),
       { type: 'image', path: 'brand.logo', label: 'Logo' },
       { type: 'toggle', path: 'announcement.enabled', label: 'Show announcement bar at the top of every page' },
@@ -154,23 +153,24 @@
     ] },
     { id: 'pageCart', title: 'Cart page', fields: [
       text('pages.cart.title', 'Heading'), text('pages.cart.summaryTitle', 'Summary heading'), text('pages.cart.checkoutButton', 'Checkout button'),
-      text('pages.cart.freeShippingNote', 'Note when shipping is free'),
+      text('pages.cart.freeShippingNote', 'Note under the total (leave empty to hide)'),
       text('pages.cart.emptyTitle', 'Empty cart: heading'), area('pages.cart.emptyText', 'Empty cart: text', { rows: 2 }), text('pages.cart.emptyButton', 'Empty cart: button')
     ] },
     { id: 'pageCheckout', title: 'Checkout page', fields: [
       text('pages.checkout.title', 'Heading'), text('pages.checkout.contactHeading', 'Step 1 heading'), text('pages.checkout.addressHeading', 'Step 2 heading'),
-      text('pages.checkout.paymentHeading', 'Step 3 heading'), text('pages.checkout.summaryTitle', 'Summary heading'),
-      text('pages.checkout.onlineTitle', 'Online payment: title'), area('pages.checkout.onlineText', 'Online payment: text (Razorpay on)', { rows: 2 }),
-      area('pages.checkout.onlineTextNoGateway', 'Online payment: text (Razorpay off)', { rows: 2 }),
-      text('pages.checkout.codTitle', 'Cash on delivery: title'), area('pages.checkout.codText', 'Cash on delivery: text', { rows: 2 }),
-      text('pages.checkout.whatsappTitle', 'WhatsApp: title'), area('pages.checkout.whatsappText', 'WhatsApp: text', { rows: 2 })
+      text('pages.checkout.summaryTitle', 'Summary heading'),
+      // ==================== Payment part to be integrated ====================
+      // Payment step texts (the step is hidden until payment is integrated):
+      // text('pages.checkout.paymentHeading', 'Step 3 heading'),
+      // text('pages.checkout.onlineTitle', 'Online payment: title'), area('pages.checkout.onlineText', 'Online payment: text (Razorpay on)', { rows: 2 }),
+      // area('pages.checkout.onlineTextNoGateway', 'Online payment: text (Razorpay off)', { rows: 2 }),
+      area('pages.checkout.accountNote', 'Guest checkout: password note', { rows: 2 })
     ] },
     { id: 'pageOrder', title: 'Order confirmation page', fields: [
       { type: 'note', text: 'You can also use {name} (first name), {email}, {phone} and {total} here.' },
       text('pages.order.thanks', 'Small heading'),
       text('pages.order.placedTitle', 'Heading: order placed'), text('pages.order.reservedTitle', 'Heading: awaiting online payment'), text('pages.order.cancelledTitle', 'Heading: cancelled'),
-      area('pages.order.paidText', 'Text: paid online', { rows: 2 }), area('pages.order.codText', 'Text: cash on delivery', { rows: 2 }),
-      area('pages.order.whatsappText', 'Text: WhatsApp order', { rows: 2 }), area('pages.order.payNowText', 'Text: payment not finished', { rows: 2 }),
+      area('pages.order.paidText', 'Text: paid online', { rows: 2 }), area('pages.order.payNowText', 'Text: payment not finished', { rows: 2 }),
       area('pages.order.payLinkText', 'Text: payment link will be sent', { rows: 2 }), area('pages.order.cancelledText', 'Text: cancelled', { rows: 2 }),
       text('pages.order.notFoundTitle', 'Not found: heading'), area('pages.order.notFoundText', 'Not found: text', { rows: 2 })
     ] },

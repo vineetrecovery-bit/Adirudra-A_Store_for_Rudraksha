@@ -4,7 +4,7 @@
 -- JSON values are stored in LONGTEXT so the same schema works on MySQL 5.7+, 8.x and MariaDB.
 -- All DATETIME values are Indian Standard Time (the app sets the connection to +05:30).
 
--- 1. User groups: "admin" (exactly one account) and "user" (customers who sign up).
+-- 1. User groups: "admin" (exactly one account) and "user" (customers).
 CREATE TABLE IF NOT EXISTS user_groups (
   id          TINYINT UNSIGNED NOT NULL PRIMARY KEY,
   name        VARCHAR(32)      NOT NULL UNIQUE,
@@ -14,16 +14,17 @@ CREATE TABLE IF NOT EXISTS user_groups (
 
 INSERT IGNORE INTO user_groups (id, name, description) VALUES
   (1, 'admin', 'Store administrator. Can open the admin panel. Only one account.'),
-  (2, 'user',  'Customers who create an account on the website.');
+  (2, 'user',  'Customers: made at sign-up on the website, or automatically at checkout.');
 
--- 2. Users: everyone signs in with phone number + password.
+-- 2. Users: everyone signs in with phone number + password. Accounts made at checkout have an
+--    empty password_hash until the customer sets a password; nobody can sign in to them before that.
 CREATE TABLE IF NOT EXISTS users (
   id            VARCHAR(32)      NOT NULL PRIMARY KEY,
   group_id      TINYINT UNSIGNED NOT NULL,
   name          VARCHAR(80)      NOT NULL,
   phone         VARCHAR(15)      NOT NULL UNIQUE,
   email         VARCHAR(160)     NULL,
-  password_hash VARCHAR(255)     NOT NULL,            -- scrypt$salt$hash, never the password
+  password_hash VARCHAR(255)     NOT NULL,            -- scrypt$salt$hash, never the password ('' = not set yet)
   created_at    DATETIME(3)      NOT NULL,
   updated_at    DATETIME(3)      NOT NULL,
   KEY idx_users_group (group_id),
@@ -48,7 +49,6 @@ CREATE TABLE IF NOT EXISTS products (
   featured     TINYINT(1)    NOT NULL DEFAULT 0,
   certified    TINYINT(1)    NOT NULL DEFAULT 0,
   verification VARCHAR(80)   NOT NULL DEFAULT '',
-  stock        INT           NOT NULL DEFAULT 0,
   active       TINYINT(1)    NOT NULL DEFAULT 1,     -- 0 = hidden from the store
   description  TEXT          NULL,
   keywords     LONGTEXT      NULL,                   -- JSON array of search words
@@ -69,11 +69,12 @@ CREATE TABLE IF NOT EXISTS products (
 --    (Shiprocket order/shipment IDs, AWB, courier, tracking, label).
 CREATE TABLE IF NOT EXISTS orders (
   id                  VARCHAR(32)   NOT NULL PRIMARY KEY,   -- ADR-261123-AB12CD
-  user_id             VARCHAR(32)   NULL,                   -- the account that placed it
+  user_id             VARCHAR(32)   NULL,                   -- the customer account (matched by phone for guests)
+  placed_as_guest     TINYINT(1)    NOT NULL DEFAULT 0,     -- 1 = not signed in: hidden from the account's order list
   token               VARCHAR(64)   NOT NULL,               -- private link for the order page
   status              VARCHAR(20)   NOT NULL,               -- pending, confirmed, shipped, delivered, cancelled
-  payment_method      VARCHAR(20)   NOT NULL,               -- upi (online), cod, whatsapp
-  payment_status      VARCHAR(20)   NOT NULL,               -- unpaid, paid, cod, refunded
+  payment_method      VARCHAR(20)   NOT NULL,               -- upi (online through Razorpay)
+  payment_status      VARCHAR(20)   NOT NULL,               -- unpaid, paid, refunded
   razorpay_order_id   VARCHAR(64)   NULL,
   razorpay_payment_id VARCHAR(64)   NULL,
 
@@ -106,7 +107,6 @@ CREATE TABLE IF NOT EXISTS orders (
   discount            DECIMAL(10,2) NOT NULL DEFAULT 0,
   coupon_code         VARCHAR(40)   NULL,
   shipping_charges    DECIMAL(10,2) NOT NULL DEFAULT 0,
-  cod_fee             DECIMAL(10,2) NOT NULL DEFAULT 0,
   total               DECIMAL(10,2) NOT NULL,
 
   -- Parcel, for the courier
@@ -132,7 +132,6 @@ CREATE TABLE IF NOT EXISTS orders (
   delivered_at           DATETIME(3)  NULL,
 
   history             LONGTEXT      NOT NULL,               -- JSON: [{ at, status, note }]
-  stock_restored      TINYINT(1)    NOT NULL DEFAULT 0,
   created_at          DATETIME(3)   NOT NULL,
   updated_at          DATETIME(3)   NOT NULL,
   KEY idx_orders_user (user_id),

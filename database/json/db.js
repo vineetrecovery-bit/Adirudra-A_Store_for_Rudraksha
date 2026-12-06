@@ -92,18 +92,6 @@ export function createJsonDb(dataDir, { seedProducts }) {
         state.products.splice(i, 1);
         await persist('products');
         return true;
-      },
-      // Takes stock for every line, or for none of them if any line is short.
-      async reserveStock(lines) {
-        const short = lines.find((l) => (find('products', l.id)?.stock ?? 0) < l.qty);
-        if (short) return false;
-        for (const l of lines) find('products', l.id).stock -= l.qty;
-        await persist('products');
-        return true;
-      },
-      async releaseStock(lines) {
-        for (const l of lines) { const p = find('products', l.id); if (p) p.stock += l.qty; }
-        await persist('products');
       }
     },
 

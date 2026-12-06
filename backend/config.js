@@ -61,22 +61,13 @@ export const config = {
     }
   },
 
+  // Contact details shown on the website (editable in Admin > Settings).
   shop: {
-    freeShippingOver: num(env.FREE_SHIPPING_OVER, 999),
-    shippingFee: num(env.SHIPPING_FEE, 99),
-    codFee: num(env.COD_FEE, 49),
     whatsappNumber: (env.WHATSAPP_NUMBER || '918527810632').replace(/\D/g, ''),
-    email: env.STORE_EMAIL || 'adirudra.info@gmail.com',
-    maxQtyPerItem: 10
+    email: env.STORE_EMAIL || 'adirudra.info@gmail.com'
   },
 
-  // Coupon codes live on the server only; the browser never sees the full list.
-  coupons: {
-    ADIRUDRA10: { type: 'percent', value: 10, label: '10% off your order' },
-    WELCOME200: { type: 'flat', value: 200, min: 1500, label: '₹200 off orders over ₹1,500' }
-  },
-
-  // The one admin account. It signs in on the normal login page with this phone + password.
+  // The one admin account. It signs in at /admin (or /login) with this phone + password.
   // Leave either empty to have no admin (the admin panel then can't be opened).
   admin: {
     phone: (env.ADMIN_PHONE || '').replace(/\D/g, '').replace(/^(91|0)(?=\d{10}$)/, ''),
@@ -86,12 +77,14 @@ export const config = {
     sessionHours: 12
   },
 
-  // Customer accounts (sign up with phone number + password).
+  // Customer accounts: made at sign-up, or automatically at checkout (password optional there).
   users: {
     sessionDays: 30,
     minPasswordLength: 8
   },
 
+  // ==================== Payment part to be integrated ====================
+  // Razorpay keys. Not used while payment is commented out (see app.js); kept for when it returns.
   razorpay: {
     keyId: env.RAZORPAY_KEY_ID || '',
     keySecret: env.RAZORPAY_KEY_SECRET || '',

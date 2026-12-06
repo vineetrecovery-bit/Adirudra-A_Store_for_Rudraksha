@@ -1,12 +1,11 @@
 // Shared storefront logic: API client, cart, header/footer, product cards, toast.
-// The cart and wishlist (product IDs) live in the browser, saved per signed-in account; guests have neither.
-// Prices and totals always come from the server.
+// The cart lives in the browser for everyone, guests included. The wishlist (product IDs) needs a
+// signed-in account and is saved per account. Prices and totals always come from the server.
 (function () {
   'use strict';
 
-  const CART_KEY = 'adirudra_cart'; // + _<account id>
+  const CART_KEY = 'adirudra_cart';
   const WISH_KEY = 'adirudra_wishlist'; // + _<account id>
-  const COUPON_KEY = 'adirudra_coupon';
   const ORDERS_KEY = 'adirudra_my_orders';
 
   // ---------- Helpers ----------
@@ -48,11 +47,12 @@
   let CONFIG = {};
   let user = null; // signed-in account { id, name, phone, role } or null
   const byId = (id) => products.find((p) => p.id === id);
+  const MAX_QTY = 999; // same guard as the server's pricing.js; not a shop limit
 
-  // Storage key for the signed-in account (null for guests, who can't have a cart or wishlist).
+  // Storage key for the signed-in account (null for guests, who can't have a wishlist).
   const accountKey = (base) => (user ? `${base}_${user.id}` : null);
 
-  // Guests are sent to sign in first, then back to this page.
+  // Guests are sent to sign in first (for the wishlist), then back to this page.
   function requireSignIn() {
     if (user) return true;
     location.href = Auth.loginUrl();
@@ -62,30 +62,28 @@
   // ---------- Cart ----------
   const Cart = {
     items() {
-      const key = accountKey(CART_KEY); if (!key) return [];
-      const raw = readJSON(key, []);
+      const raw = readJSON(CART_KEY, []);
       return Array.isArray(raw) ? raw.filter((i) => i && typeof i.id === 'string' && i.qty > 0 && (!products.length || byId(i.id))) : [];
     },
-    save(items) { const key = accountKey(CART_KEY); if (key) writeJSON(key, items.map(({ id, qty }) => ({ id, qty }))); updateCartCount(); },
+    save(items) { writeJSON(CART_KEY, items.map(({ id, qty }) => ({ id, qty }))); updateCartCount(); },
     qtyOf(id) { return (this.items().find((i) => i.id === id) || {}).qty || 0; },
     add(id, qty = 1) {
-      const p = byId(id); if (!p || !p.inStock || !user) return 0;
+      if (!byId(id)) return 0;
       const items = this.items();
       const line = items.find((i) => i.id === id);
-      const next = Math.min((line ? line.qty : 0) + qty, p.maxQty);
+      const next = Math.min((line ? line.qty : 0) + qty, MAX_QTY);
       if (line) line.qty = next; else items.push({ id, qty: next });
       this.save(items);
       return next;
     },
     setQty(id, qty) {
-      const p = byId(id);
       let items = this.items();
       if (qty <= 0) items = items.filter((i) => i.id !== id);
-      else { const line = items.find((i) => i.id === id); if (line) line.qty = Math.min(qty, p ? p.maxQty : qty); }
+      else { const line = items.find((i) => i.id === id); if (line) line.qty = Math.min(qty, MAX_QTY); }
       this.save(items);
     },
     remove(id) { this.save(this.items().filter((i) => i.id !== id)); },
-    clear() { this.save([]); setCoupon(''); },
+    clear() { this.save([]); },
     count() { return this.items().reduce((s, i) => s + i.qty, 0); }
   };
 
@@ -109,24 +107,22 @@
     count() { return this.ids().length; }
   };
 
-  // Carts from before sign-in was required were saved without an account; move one into the
-  // account that signs in on this browser, and never keep a guest cart.
-  function adoptGuestCart() {
-    const old = readJSON(CART_KEY, null);
-    if (old === null) return;
-    try { localStorage.removeItem(CART_KEY); } catch { /* ignore */ }
-    if (!user || !Array.isArray(old)) return;
+  // For a while carts were saved per account (adirudra_cart_<id>); fold the signed-in account's old
+  // cart into the browser cart once.
+  function adoptAccountCart() {
+    const key = accountKey(CART_KEY);
+    const old = key && readJSON(key, null);
+    if (!old) return;
+    try { localStorage.removeItem(key); } catch { /* ignore */ }
+    if (!Array.isArray(old)) return;
     const items = Cart.items();
     for (const l of old) if (l && typeof l.id === 'string' && l.qty > 0 && !items.some((i) => i.id === l.id)) items.push({ id: l.id, qty: l.qty });
     Cart.save(items);
   }
 
-  function getCoupon() { try { return localStorage.getItem(COUPON_KEY) || ''; } catch { return ''; } }
-  function setCoupon(code) { try { code ? localStorage.setItem(COUPON_KEY, code) : localStorage.removeItem(COUPON_KEY); } catch { /* ignore */ } }
-
   // Ask the server to price the cart. Lines come back with product details attached.
-  async function quote({ payment = '', coupon = getCoupon() } = {}) {
-    const q = await api('/quote', { method: 'POST', body: { items: Cart.items(), coupon, payment } });
+  async function quote() {
+    const q = await api('/quote', { method: 'POST', body: { items: Cart.items() } });
     q.lines = q.lines.map((l) => ({ ...l, product: byId(l.id) || { id: l.id, name: l.name, mukhi: '' } }));
     return q;
   }
@@ -137,38 +133,39 @@
     add(id, token) { writeJSON(ORDERS_KEY, [{ id, token }, ...this.all().filter((o) => o.id !== id)].slice(0, 20)); }
   };
 
+  // ==================== Payment part to be integrated ====================
+  // Razorpay checkout (not used until payment is integrated):
+  // // ---------- Razorpay checkout ----------
+  // function loadScript(src) {
+  //   return new Promise((resolve, reject) => {
+  //     if (document.querySelector(`script[src="${src}"]`)) return resolve();
+  //     const s = document.createElement('script'); s.src = src; s.onload = resolve;
+  //     s.onerror = () => reject(new ApiError('Could not load the payment window. Check your connection.', 0));
+  //     document.head.appendChild(s);
+  //   });
+  // }
 
-  // ---------- Razorpay checkout ----------
-  function loadScript(src) {
-    return new Promise((resolve, reject) => {
-      if (document.querySelector(`script[src="${src}"]`)) return resolve();
-      const s = document.createElement('script'); s.src = src; s.onload = resolve;
-      s.onerror = () => reject(new ApiError('Could not load the payment window. Check your connection.', 0));
-      document.head.appendChild(s);
-    });
-  }
-
-  // Opens Razorpay for an existing order. Resolves 'paid' or 'dismissed'.
-  async function payWithRazorpay({ orderId, token, razorpay, customer }) {
-    await loadScript('https://checkout.razorpay.com/v1/checkout.js');
-    return new Promise((resolve, reject) => {
-      const rzp = new window.Razorpay({
-        key: razorpay.keyId,
-        order_id: razorpay.orderId,
-        amount: razorpay.amount,
-        currency: razorpay.currency || 'INR',
-        name: 'Adirudra',
-        description: `Order ${orderId}`,
-        image: new URL('assets/logo.png', location.href).href,
-        prefill: { name: customer.name, email: customer.email, contact: customer.phone },
-        theme: { color: '#3a2b22' },
-        handler: (resp) => api(`/orders/${encodeURIComponent(orderId)}/pay`, { method: 'POST', body: { token, ...resp } }).then(() => resolve('paid'), reject),
-        modal: { ondismiss: () => resolve('dismissed') }
-      });
-      rzp.on('payment.failed', () => { /* Razorpay shows the error and lets the customer retry inside the window */ });
-      rzp.open();
-    });
-  }
+  // // Opens Razorpay for an existing order. Resolves 'paid' or 'dismissed'.
+  // async function payWithRazorpay({ orderId, token, razorpay, customer }) {
+  //   await loadScript('https://checkout.razorpay.com/v1/checkout.js');
+  //   return new Promise((resolve, reject) => {
+  //     const rzp = new window.Razorpay({
+  //       key: razorpay.keyId,
+  //       order_id: razorpay.orderId,
+  //       amount: razorpay.amount,
+  //       currency: razorpay.currency || 'INR',
+  //       name: 'Adirudra',
+  //       description: `Order ${orderId}`,
+  //       image: new URL('assets/logo.png', location.href).href,
+  //       prefill: { name: customer.name, email: customer.email, contact: customer.phone },
+  //       theme: { color: '#3a2b22' },
+  //       handler: (resp) => api(`/orders/${encodeURIComponent(orderId)}/pay`, { method: 'POST', body: { token, ...resp } }).then(() => resolve('paid'), reject),
+  //       modal: { ondismiss: () => resolve('dismissed') }
+  //     });
+  //     rzp.on('payment.failed', () => { /* Razorpay shows the error and lets the customer retry inside the window */ });
+  //     rzp.open();
+  //   });
+  // }
 
   // ---------- Rendering ----------
   function visual(p, small) {
@@ -177,7 +174,6 @@
   }
 
   function badge(p) {
-    if (!p.inStock) return '<span class="badge">Sold out</span>';
     if (p.rarity === 'Extremely Rare' || p.rarity === 'Rare') return `<span class="badge badge--dark">${esc(p.rarity)}</span>`;
     if (p.featured) return '<span class="badge">Bestseller</span>';
     return '';
@@ -193,7 +189,6 @@
   function productCard(p) {
     const url = `product.html?id=${encodeURIComponent(p.id)}`;
     const specs = [['Mukhi', p.mukhi], ['Origin', p.origin], ['Size', p.size], ['Weight', p.weight], ['Rarity', p.rarity], ['Certificate', p.certified ? 'Lab tested' : '—']];
-    const stock = !p.inStock ? 'Sold out' : p.maxQty <= 3 ? `Only ${p.maxQty} left` : 'In stock · ships in 1–2 days';
     return `<article class="product-card">
       <div class="product-card__media">
         <a class="product-card__visual" href="${url}" tabindex="-1" aria-hidden="true">${visual(p)}</a>
@@ -202,7 +197,7 @@
           <p class="product-card__details-kicker">${esc(p.type)} · ${esc(p.origin)}</p>
           <p class="product-card__desc">${esc(p.description)}</p>
           <dl class="product-card__specs">${specs.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
-          <div class="product-card__details-foot"><span class="${p.inStock && p.maxQty <= 3 ? 'is-low' : ''}">${stock}</span><span>View details →</span></div>
+          <div class="product-card__details-foot"><span>Ships in 1–2 days</span><span>View details →</span></div>
         </div>
         <button class="product-card__info" type="button" aria-expanded="false" aria-controls="details-${esc(p.id)}" aria-label="Show details for ${esc(p.name)}"><span aria-hidden="true">+</span></button>
       </div>
@@ -215,9 +210,7 @@
       </a>
       <div class="product-card__bottom">
         <span class="price">${money(p.price)}</span>
-        <span class="product-card__actions">${wishButton(p)}${p.inStock
-          ? `<button class="add-btn" type="button" data-add="${esc(p.id)}" aria-label="Add ${esc(p.name)} to cart">Add to cart</button>`
-          : '<button class="add-btn" type="button" disabled>Sold out</button>'}</span>
+        <span class="product-card__actions">${wishButton(p)}<button class="add-btn" type="button" data-add="${esc(p.id)}" aria-label="Add ${esc(p.name)} to cart">Add to cart</button></span>
       </div>
     </article>`;
   }
@@ -363,9 +356,7 @@
   document.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-add]'); if (!btn) return;
     const p = byId(btn.dataset.add); if (!p) return;
-    if (!requireSignIn()) return;
-    const before = Cart.qtyOf(p.id);
-    if (Cart.add(p.id, 1) === before) { toast(`You already have the maximum available of ${p.name}.`); return; }
+    Cart.add(p.id, 1);
     btn.classList.add('is-added'); btn.textContent = 'Added ✓';
     setTimeout(() => { btn.classList.remove('is-added'); btn.textContent = 'Add to cart'; }, 1500);
     toast(`${p.name} added to cart`);
@@ -384,7 +375,7 @@
 
   // Another tab changed the cart or wishlist.
   window.addEventListener('storage', (e) => {
-    if (e.key === accountKey(CART_KEY)) updateCartCount();
+    if (e.key === CART_KEY) updateCartCount();
     if (e.key === accountKey(WISH_KEY)) { updateWishCount(); syncWishButtons(); }
   });
 
@@ -393,7 +384,7 @@
   const me = api('/auth/me').then((r) => r.user).catch(() => null);
   const ready = Promise.all([api('/config'), api('/products'), me, domReady]).then(([cfg, list, u]) => {
     CONFIG = cfg; products = list; user = u;
-    adoptGuestCart();
+    adoptAccountCart();
     window.Store.CONFIG = cfg; window.Store.products = list; window.Store.user = u;
     renderHeader(); renderFooter();
     if (window.Site) Site.apply();
@@ -416,5 +407,5 @@
     safeNext
   };
 
-  window.Store = { api, ApiError, onReady, products, CONFIG, user, Auth, requireSignIn, byId, Cart, Wishlist, wishButton, MyOrders, quote, payWithRazorpay, getCoupon, setCoupon, money, esc, $, $$, visual, productCard, toast, whatsappLink, ICONS };
+  window.Store = { api, ApiError, onReady, products, CONFIG, user, Auth, requireSignIn, byId, Cart, Wishlist, wishButton, MyOrders, quote, /* payWithRazorpay (payment part to be integrated), */ money, esc, $, $$, visual, productCard, toast, whatsappLink, ICONS };
 })();

@@ -1,3 +1,5 @@
+// ==================== Payment part to be integrated ====================
+// Not used at the moment: the calls in app.js are commented out. Kept for when payment returns.
 // Razorpay integration using its REST API directly (no SDK needed).
 // Docs: https://razorpay.com/docs/payments/server-integration/nodejs/
 import crypto from 'node:crypto';

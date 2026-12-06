@@ -5,7 +5,7 @@ import { toIst, nowIst } from './time.js';
 
 export const GROUPS = [
   { id: 1, name: 'admin', description: 'Store administrator. Can open the admin panel. Only one account.' },
-  { id: 2, name: 'user', description: 'Customers who create an account on the website.' }
+  { id: 2, name: 'user', description: 'Customers: made at sign-up on the website, or automatically at checkout.' }
 ];
 export const groupId = (role) => (GROUPS.find((g) => g.name === role) || GROUPS[1]).id;
 export const groupName = (id) => (GROUPS.find((g) => g.id === Number(id)) || GROUPS[1]).name;
@@ -60,7 +60,6 @@ export function normalizeProduct(p) {
     featured: Boolean(p.featured),
     certified: Boolean(p.certified),
     verification: p.verification || '',
-    stock: Math.max(0, Math.floor(Number(p.stock) || 0)),
     active: p.active !== false,
     description: p.description || '',
     keywords: Array.isArray(p.keywords) ? p.keywords : [],
@@ -100,6 +99,8 @@ export function normalizeOrder(o) {
   return {
     id: o.id,
     userId: o.userId || null,
+    // true = placed without signing in: grouped under the account for the admin, but not shown in it.
+    placedAsGuest: Boolean(o.placedAsGuest),
     token: o.token,
     createdAt: toIst(o.createdAt) || nowIst(),
     updatedAt: toIst(o.updatedAt || o.createdAt) || nowIst(),
@@ -120,7 +121,6 @@ export function normalizeOrder(o) {
     discount: Number(o.discount) || 0,
     coupon: o.coupon || null,
     shipping: Number(o.shipping) || 0,
-    codFee: Number(o.codFee) || 0,
     total: Number(o.total) || 0,
     package: {
       weightKg: num(o.package?.weightKg) ?? 0.1,
@@ -129,7 +129,6 @@ export function normalizeOrder(o) {
       heightCm: num(o.package?.heightCm) ?? 5
     },
     shipment: istDates({ ...EMPTY_SHIPMENT, ...(o.shipment || {}) }, ['pickupScheduledAt', 'shippedAt', 'deliveredAt']),
-    history: (Array.isArray(o.history) ? o.history : []).map((h) => ({ ...h, at: toIst(h.at) || h.at })),
-    stockRestored: Boolean(o.stockRestored)
+    history: (Array.isArray(o.history) ? o.history : []).map((h) => ({ ...h, at: toIst(h.at) || h.at }))
   };
 }
