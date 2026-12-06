@@ -74,7 +74,11 @@ export const config = {
     password: env.ADMIN_PASSWORD || '',
     // A random secret means sessions reset on restart; set SESSION_SECRET to keep them.
     sessionSecret: env.SESSION_SECRET || crypto.randomBytes(32).toString('hex'),
-    sessionHours: 12
+    sessionHours: 12,
+    // For now the admin can change only products, orders/customers and the website's colours and
+    // fonts. ADMIN_EDITS_CONTENT=true brings back the Settings tab and editing of the website's text,
+    // images, sections and version history.
+    editsContent: env.ADMIN_EDITS_CONTENT === 'true'
   },
 
   // Customer accounts: made at sign-up, or automatically at checkout (password optional there).

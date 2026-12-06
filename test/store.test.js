@@ -9,6 +9,7 @@ import crypto from 'node:crypto';
 process.env.ADMIN_PHONE = '9000000001';
 process.env.ADMIN_PASSWORD = 'test-password';
 process.env.RAZORPAY_KEY_ID = '';
+process.env.ADMIN_EDITS_CONTENT = 'true'; // most site tests exercise full editing; one test turns it off
 const { config } = await import('../backend/config.js');
 const { quote } = await import('../backend/pricing.js');
 const { validateCustomer } = await import('../backend/validate.js');
@@ -145,6 +146,7 @@ test('admin: requires login, updates orders, cancelled orders stay cancelled', a
   assert.equal(paid.body.paymentStatus, 'paid');
   assert.equal(paid.body.token, undefined);
   assert.equal((await call(`/api/admin/orders/${order.id}`, { method: 'PATCH', cookie, body: { paymentStatus: 'cod' } })).status, 400);
+  assert.equal((await call(`/api/admin/orders/${order.id}`, { method: 'PATCH', cookie, body: { paymentStatus: 'refunded' } })).status, 400); // no refunds for now
   await call(`/api/admin/orders/${order.id}`, { method: 'PATCH', cookie, body: { status: 'cancelled' } });
   const reopen = await call(`/api/admin/orders/${order.id}`, { method: 'PATCH', cookie, body: { status: 'confirmed' } });
   assert.equal(reopen.status, 400);
@@ -213,10 +215,10 @@ test('site: rejects unsafe or invalid values', async () => {
   assert.equal((await bad((s) => { s.theme.fonts.body = 'Comic Sans'; })).status, 400);
   assert.equal((await bad((s) => { s.hero.image = '../../etc/passwd'; })).status, 400);
   assert.equal((await bad((s) => { s.sections = s.sections.slice(1); })).status, 400);
-  assert.equal((await bad((s) => { s.trust.items = []; })).status, 400);
+  assert.equal((await bad((s) => { s.authenticity.steps = []; })).status, 400);
   const r = await bad((s) => { s.faq.items.push({ q: 'New?', a: 'Yes.' }); s.sections.reverse(); s.sections[0].enabled = false; });
   assert.equal(r.status, 200);
-  assert.equal(r.body.site.faq.items.length, 4);
+  assert.equal(r.body.site.faq.items.length, DEFAULTS.faq.items.length + 1);
   assert.equal(r.body.site.sections[0].id, 'faq');
 });
 
@@ -321,8 +323,26 @@ test('site: page text, menu labels and link targets are editable and validated',
   // The removed shipping amounts can't be put back into text, but old saved defaults are upgraded.
   const stale = structuredClone(site); stale.pages.cart.freeShippingNote = 'Free over {freeShippingOver}';
   assert.equal((await call('/api/admin/site', { method: 'PUT', body: stale, cookie })).body.field, 'pages.cart.freeShippingNote');
-  const old = structuredClone(site); old.trust.items[1].text = 'On orders over {freeShippingOver}';
-  assert.equal((await call('/api/admin/site', { method: 'PUT', body: old, cookie })).body.site.trust.items[1].text, DEFAULTS.trust.items[1].text);
+  // Old default returns texts are upgraded: no returns or refunds for now.
+  const withReturns = structuredClone(site);
+  withReturns.trust = { items: [{ icon: 'return', title: '7-day returns', text: "If it isn't right, send it back" }] }; // removed section
+  withReturns.sections = [{ id: 'trust', enabled: true }, ...withReturns.sections];
+  withReturns.faq.title = 'Shipping & returns';
+  withReturns.faq.items.splice(1, 0, { q: 'What is the return policy?', a: 'Unworn items can be returned within 7 days of delivery for a full refund.' });
+  const upgraded = (await call('/api/admin/site', { method: 'PUT', body: withReturns, cookie })).body.site;
+  assert.equal(upgraded.trust, undefined); // the trust banner is gone
+  assert.deepEqual(upgraded.sections.map((x) => x.id).sort(), [...DEFAULTS.sections.map((x) => x.id)].sort());
+  assert.equal(upgraded.faq.title, DEFAULTS.faq.title);
+  assert.ok(!upgraded.faq.items.some((f) => /return/i.test(f.q)));
+  // A saved copy of the old shipping/payment FAQ becomes the new Rudraksha FAQ.
+  const oldFaq = structuredClone(site);
+  oldFaq.faq.items = [{ q: 'How long does delivery take?', a: 'Soon.' }, { q: 'How do I pay?', a: 'Online.' }];
+  oldFaq.footer.faqLabel = 'Shipping & returns';
+  const newFaq = (await call('/api/admin/site', { method: 'PUT', body: oldFaq, cookie })).body.site;
+  assert.deepEqual(newFaq.faq.items, DEFAULTS.faq.items);
+  assert.equal(newFaq.footer.faqLabel, 'About Rudraksha');
+  const old = structuredClone(site); old.announcement.text = 'Free shipping on orders over {freeShippingOver} · Every bead lab certified';
+  assert.equal((await call('/api/admin/site', { method: 'PUT', body: old, cookie })).body.site.announcement.text, DEFAULTS.announcement.text);
 
   const bad = structuredClone(site); bad.featured.link = 'javascript:alert(1)';
   assert.equal((await call('/api/admin/site', { method: 'PUT', body: bad, cookie })).body.field, 'featured.link');
@@ -594,5 +614,43 @@ test('shiprocket: ship an order, retry safely, track it by webhook and cancel', 
   } finally {
     config.shiprocket.webhookToken = '';
     app2.close();
+  }
+});
+
+test('admin limits (default): only products, orders, colours and fonts can be changed', async () => {
+  config.admin.editsContent = false;
+  try {
+    const cookie = await adminCookie();
+    assert.equal((await call('/api/admin/me', { cookie })).body.editsContent, false);
+    const state = (await call('/api/admin/site', { cookie })).body;
+    assert.equal(state.editsContent, false);
+
+    // Colours and fonts are saved; any text sent along with them is ignored.
+    const next = structuredClone(state.site);
+    next.theme.colors.walnut = '#123456';
+    next.theme.fonts.heading = state.options.headingFonts.find((f) => f !== state.site.theme.fonts.heading);
+    next.hero.title = 'Changed by the admin';
+    const r = await call('/api/admin/site', { method: 'PUT', body: next, cookie });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.site.theme.colors.walnut, '#123456');
+    assert.equal(r.body.site.theme.fonts.heading, next.theme.fonts.heading);
+    assert.equal(r.body.site.hero.title, state.site.hero.title);
+    // Bad colours are still refused.
+    const bad = structuredClone(next); bad.theme.colors.ink = 'red; background:url(x)';
+    assert.equal((await call('/api/admin/site', { method: 'PUT', body: bad, cookie })).status, 400);
+
+    // Settings, version history and reset are off.
+    assert.equal((await call('/api/admin/settings', { cookie })).status, 403);
+    assert.equal((await call('/api/admin/settings', { method: 'PUT', body: { email: 'x@y.com' }, cookie })).status, 403);
+    assert.equal((await call('/api/admin/site/reset', { method: 'POST', cookie })).status, 403);
+    assert.equal((await call('/api/admin/site/restore', { method: 'POST', body: { id: 'x' }, cookie })).status, 403);
+
+    // Products can still be added.
+    assert.equal((await call('/api/admin/products', { cookie })).status, 200);
+    assert.equal((await call('/api/admin/users', { cookie })).status, 200);
+    assert.equal((await call('/api/admin/orders', { cookie })).status, 200);
+  } finally {
+    config.admin.editsContent = true;
+    await call('/api/admin/site', { method: 'PUT', body: structuredClone(DEFAULTS), cookie: await adminCookie() });
   }
 });

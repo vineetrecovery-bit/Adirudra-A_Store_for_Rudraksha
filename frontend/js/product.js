@@ -65,7 +65,6 @@
         <div class="assurance">
           <div><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6l-8-3Z"/><path d="m9 12 2 2 4-4"/></svg>${txt('span', p.certified ? 'product.certified' : 'product.inspected')}</div>
           <div><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h11v9H3zM14 10h4l3 3v3h-7"/><circle cx="7" cy="17" r="2"/><circle cx="17" cy="17" r="2"/></svg>${txt('span', 'product.shipping')}</div>
-          <div><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>${txt('span', 'product.returns')}</div>
           <div><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 0 1-13.5 7.8L3 21l1.2-4.5A9 9 0 1 1 21 12Z"/></svg><a class="text-link" href="${whatsappLink(`Namaste, I have a question about ${p.name} (${p.id}).`)}" target="_blank" rel="noopener" data-site="pages.product.askLabel">${esc(T('product.askLabel'))}</a></div>
         </div>
       </div>

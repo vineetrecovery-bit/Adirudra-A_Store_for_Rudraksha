@@ -4,17 +4,6 @@
 (function () {
   'use strict';
 
-  const ICON_PATHS = {
-    shield: '<path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6l-8-3Z"/><path d="m9 12 2 2 4-4"/>',
-    truck: '<path d="M3 7h11v9H3zM14 10h4l3 3v3h-7"/><circle cx="7" cy="17" r="2"/><circle cx="17" cy="17" r="2"/>',
-    return: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>',
-    card: '<rect x="3" y="6" width="18" height="13" rx="1"/><path d="M3 10h18"/>',
-    star: '<path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9Z"/>',
-    leaf: '<path d="M5 19c0-8 5-14 15-15-1 10-7 15-15 15Z"/><path d="M5 19 13 11"/>',
-    gift: '<rect x="3" y="9" width="18" height="11" rx="1"/><path d="M12 9v11M3 13h18M12 9C9 9 7 7.5 7 6s2-2 3 0l2 3m0 0c3 0 5-1.5 5-3s-2-2-3 0l-2 3"/>',
-    phone: '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2Z"/>'
-  };
-
   const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const get = (obj, path) => path.split('.').reduce((o, k) => (o == null ? undefined : o[k]), obj);
   const isPreview = new URLSearchParams(location.search).has('preview');
@@ -31,7 +20,6 @@
   const t = (path, vars) => fill(site ? get(site, path) : '', vars);
 
   const LISTS = {
-    'trust.items': (items) => items.map((x) => `<div class="trust__item"><svg viewBox="0 0 24 24" aria-hidden="true">${ICON_PATHS[x.icon] || ICON_PATHS.shield}</svg><div><strong>${esc(fill(x.title))}</strong><span>${esc(fill(x.text))}</span></div></div>`).join(''),
     'authenticity.steps': (items) => items.map((s, i) => `<div><span class="step-number">${String(i + 1).padStart(2, '0')}</span><h3>${esc(fill(s.title))}</h3><p>${esc(fill(s.text))}</p></div>`).join(''),
     'faq.items': (items) => items.map((f) => `<div><span class="step-number">Q</span><h3>${esc(fill(f.q))}</h3><p>${esc(fill(f.a))}</p></div>`).join('')
   };
@@ -97,7 +85,6 @@
       if (Array.isArray(items) && render) {
         const html = render(items);
         if (el.dataset.rendered !== html) { el.innerHTML = html; el.dataset.rendered = html; }
-        if (el.dataset.list === 'trust.items') el.style.setProperty('--cols', String(items.length));
       }
     });
     // Home page section order and visibility.

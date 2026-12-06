@@ -22,8 +22,9 @@
         <button type="button" data-tab="orders" aria-current="page">Orders</button>
         <button type="button" data-tab="products">Products</button>
         <button type="button" data-tab="customers">Customers</button>
-        <button type="button" data-tab="site">Website</button>
-        <button type="button" data-tab="settings">Settings</button>
+        <button type="button" data-tab="site" id="siteTab">Colours &amp; fonts</button>
+        <!-- Shown only when ADMIN_EDITS_CONTENT=true; for now the admin edits products, orders, colours and fonts. -->
+        <button type="button" data-tab="settings" hidden>Settings</button>
       </nav>
       <div class="header-actions" style="margin-left:auto">
         <a class="text-link" href="index.html" target="_blank" rel="noopener">View store ↗</a>
@@ -86,7 +87,7 @@
       <div class="table-wrap"><table class="admin-table" id="productsTable"></table></div>
     </section>
 
-    <!-- Store settings -->
+    <!-- Store settings: turned off for now (ADMIN_EDITS_CONTENT); contact details come from .env. -->
     <section id="settingsView" hidden>
       <form id="settingsForm" novalidate>
         <div class="admin-head">
@@ -109,7 +110,7 @@
     </section>
 
     <!-- Website editor -->
-    <section id="siteView" class="ed" hidden aria-label="Website editor">
+    <section id="siteView" class="ed" hidden aria-label="Colours and fonts">
       <div class="ed-side">
         <div class="ed-toolbar">
           <span class="ed-status" id="edStatus" role="status">All changes published</span>

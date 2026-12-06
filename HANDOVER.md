@@ -4,6 +4,8 @@
 > Snapshot: 2026-12-07, after adding guest checkout (which creates customer accounts) and removing stock tracking and the COD and WhatsApp payment options.
 >
 > **Payment part to be integrated.** Online payment (Razorpay) is commented out for now. Checkout stops once the order is placed: it is saved as `pending` / `unpaid`, and the admin collects payment and marks it paid by hand. Every place to restore is marked with a `Payment part to be integrated` comment (`backend/app.js`, `backend/config.js`, `backend/razorpay.js`, `frontend/checkout.html`, `frontend/js/checkout.js`, `frontend/js/store.js`, `frontend/order.html`, `frontend/js/admin-site.js`). The Razorpay notes below describe that code once it is turned back on; `POST /api/orders/:id/pay` doesn't exist until then.
+>
+> **Admin editing is limited for now.** The admin can add and edit products, see and update orders and customers, and change the website's **colours and fonts** (Admin → Colours & fonts). The Settings tab and editing of the website's text, images, sections and version history are switched off, and the server refuses them. Set `ADMIN_EDITS_CONTENT=true` in `.env` to bring them back; the Settings and Website sections below describe them for that case.
 
 ## 1. What this is
 
@@ -108,7 +110,7 @@ There are five tables (see `database/mysql/schema.sql`). Both drivers return the
 
 **Enums (in `app.js`):**
 - order `status`: `pending | confirmed | shipped | delivered | cancelled`
-- `paymentStatus`: `unpaid | paid | refunded`
+- `paymentStatus`: `unpaid | paid`. There are no refunds or returns for now; older orders may still say `refunded` and keep it.
 - `payment` method: always `upi` (Razorpay online). Older rows may still say `cod`/`whatsapp`; existing MySQL databases also keep the now-unused `products.stock`, `orders.cod_fee` and `orders.stock_restored` columns (harmless, all have defaults). `orders.placed_as_guest` is added to existing databases on start (`addColumn` in `mysql/db.js`).
 
 **DB driver interface** (implement every method if you add a driver):

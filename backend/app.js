@@ -15,7 +15,7 @@ import { validateCustomer, validateProduct, INDIAN_STATES } from './validate.js'
 // import { createRazorpayOrder, verifyPaymentSignature } from './razorpay.js';
 import { createShiprocket, ShiprocketError, orderStatusFor } from './shiprocket.js';
 import { createAuth, ownsOrder, passwordProblem } from './auth.js';
-import { DEFAULTS, HEADING_FONTS, BODY_FONTS, TRUST_ICONS, validateSite, findRetiredPlaceholder, themeCss, fontsUrl } from './site.js';
+import { DEFAULTS, HEADING_FONTS, BODY_FONTS, validateSite, findRetiredPlaceholder, themeCss, fontsUrl } from './site.js';
 import { saveProductMedia } from './uploads.js';
 import { createSettingsStore, validateSettings } from './settings.js';
 import { createMediaStore } from '../database/index.js';
@@ -24,7 +24,7 @@ import { nowIst } from '../database/time.js';
 const PUBLIC_DIR = fileURLToPath(new URL('../frontend/', import.meta.url));
 
 const ORDER_STATUSES = ['pending', 'confirmed', 'shipped', 'delivered', 'cancelled'];
-const PAYMENT_STATUSES = ['unpaid', 'paid', 'refunded'];
+const PAYMENT_STATUSES = ['unpaid', 'paid']; // no refunds for now
 
 const slugify = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 const safeEqual = (a, b) => a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
@@ -274,9 +274,14 @@ export function createApp(db, siteStore, settingsStore = createSettingsStore(db)
 
   admin.get('/me', route(async (req, res) => {
     const user = await currentUser(req);
-    res.json({ admin: user?.role === 'admin', signedIn: Boolean(user), enabled: (await db.users.list()).some((u) => u.role === 'admin') });
+    res.json({ admin: user?.role === 'admin', signedIn: Boolean(user), enabled: (await db.users.list()).some((u) => u.role === 'admin'), editsContent: config.admin.editsContent });
   }));
   admin.use(requireAdmin);
+
+  // For now the admin can change only products, orders/customers and the website's colours and fonts
+  // (config.admin.editsContent, ADMIN_EDITS_CONTENT in .env). Routes that change anything else refuse.
+  const contentEditing = (req, res, next) => (config.admin.editsContent ? next()
+    : res.status(403).json({ error: 'Editing this is turned off for now. Only products, orders, colours and fonts can be changed.' }));
 
   // ---------- Customers (read-only; passwords are never sent) ----------
   admin.get('/users', route(async (req, res) => {
@@ -310,7 +315,8 @@ export function createApp(db, siteStore, settingsStore = createSettingsStore(db)
       changes.status = status;
     }
     if (paymentStatus !== undefined) {
-      if (!PAYMENT_STATUSES.includes(paymentStatus)) return res.status(400).json({ error: 'Invalid payment status.' });
+      // An older order may still say 'refunded'; it can keep that, but nothing new can be set to it.
+      if (!PAYMENT_STATUSES.includes(paymentStatus) && paymentStatus !== order.paymentStatus) return res.status(400).json({ error: 'Invalid payment status.' });
       changes.paymentStatus = paymentStatus;
     }
     // Cancelling also cancels the Shiprocket order (if one was made) so the courier doesn't come.
@@ -421,9 +427,10 @@ export function createApp(db, siteStore, settingsStore = createSettingsStore(db)
   }));
 
   // ---------- Store settings (contact details) ----------
-  admin.get('/settings', (req, res) => res.json(settingsStore.get()));
+  // Off for now (see contentEditing): contact details come from .env and any settings saved earlier.
+  admin.get('/settings', contentEditing, (req, res) => res.json(settingsStore.get()));
 
-  admin.put('/settings', route(async (req, res) => {
+  admin.put('/settings', contentEditing, route(async (req, res) => {
     const v = validateSettings(req.body);
     if (v.error) return res.status(400).json({ error: v.error, field: v.field });
     res.json(await settingsStore.save(v.value));
@@ -433,11 +440,13 @@ export function createApp(db, siteStore, settingsStore = createSettingsStore(db)
   const siteState = () => ({ site: siteStore.get(), history: siteStore.history() });
 
   admin.get('/site', (req, res) => {
-    res.json({ ...siteState(), defaults: DEFAULTS, options: { headingFonts: HEADING_FONTS, bodyFonts: BODY_FONTS, icons: TRUST_ICONS } });
+    res.json({ ...siteState(), defaults: DEFAULTS, options: { headingFonts: HEADING_FONTS, bodyFonts: BODY_FONTS }, editsContent: config.admin.editsContent });
   });
 
   admin.put('/site', route(async (req, res) => {
-    const v = validateSite(req.body);
+    // For now only the colours and fonts (theme) can be changed; everything else stays as it is.
+    const body = config.admin.editsContent ? req.body : { ...siteStore.get(), theme: req.body?.theme };
+    const v = validateSite(body);
     if (v.error) return res.status(400).json({ error: v.error, field: v.field });
     const stale = findRetiredPlaceholder(v.value);
     if (stale) return res.status(400).json({ error: 'Shipping amounts are no longer used. Remove {freeShippingOver} or {shippingFee} from this text.', field: stale });
@@ -445,12 +454,13 @@ export function createApp(db, siteStore, settingsStore = createSettingsStore(db)
     res.json(siteState());
   }));
 
-  admin.post('/site/restore', route(async (req, res) => {
+  // Version history and "reset everything" change the website's content, so they are off for now.
+  admin.post('/site/restore', contentEditing, route(async (req, res) => {
     if (!(await siteStore.restore(String(req.body?.id || '')))) return res.status(404).json({ error: 'That version no longer exists.' });
     res.json(siteState());
   }));
 
-  admin.post('/site/reset', route(async (req, res) => {
+  admin.post('/site/reset', contentEditing, route(async (req, res) => {
     await siteStore.reset();
     res.json(siteState());
   }));

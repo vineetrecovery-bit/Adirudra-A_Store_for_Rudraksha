@@ -4,6 +4,8 @@ An e-commerce store for Adirudra Rudraksha, built with **Node.js + Express**. Th
 
 > **Payment part to be integrated.** Online payment (Razorpay) is commented out for now. Checkout stops once the order is placed: it is saved as `pending` / `unpaid`, and the admin collects payment and marks it paid by hand. Every place to restore is marked with a `Payment part to be integrated` comment (`backend/app.js`, `backend/config.js`, `backend/razorpay.js`, `frontend/checkout.html`, `frontend/js/checkout.js`, `frontend/js/store.js`, `frontend/order.html`, `frontend/js/admin-site.js`). The Razorpay notes below describe that code once it is turned back on; `POST /api/orders/:id/pay` doesn't exist until then.
 
+> **Admin editing is limited for now.** The admin can add and edit products, see and update orders and customers, and change the website's **colours and fonts** (Admin → Colours & fonts). The Settings tab and editing of the website's text, images, sections and version history are switched off, and the server refuses them. Set `ADMIN_EDITS_CONTENT=true` in `.env` to bring them back; the Settings and Website sections below describe them for that case.
+
 ## Quick start
 
 Needs Node.js 22.9 or newer.
@@ -103,7 +105,7 @@ Sign in with the admin account's mobile number and password.
 ### Website editor (`/admin` → Website)
 Edit the storefront's look and content with a live preview, then press **Publish**:
 - **Colours & fonts:** 10 base colours (all other shades are blended from these), 5 ready-made palettes, heading and body fonts from a curated Google Fonts list, and corner rounding. A readability check warns when text colours are too hard to read.
-- **Content:** brand name and logo, an announcement bar, the header menu labels, the hero banner (text, links, background image), trust badges, the category, featured, authenticity and FAQ sections (add, remove and reorder items, and where their links go), the footer (text, column headings and link labels), and the SEO title and description.
+- **Content:** brand name and logo, an announcement bar, the header menu labels, the hero banner (text, links, background image), the category, featured, authenticity and FAQ sections (add, remove and reorder items, and where their links go), the footer (text, column headings and link labels), and the SEO title and description.
 - **Other pages:** the text on the shop, product, cart, checkout, order-confirmation and 404 pages. On the shop page you can also choose which **sort options** customers see (featured, newest, price, mukhi, rarity, name A–Z / Z–A), rename them and reorder them; the first one ticked is the default sort. The **filters** in the shop's side column (search, type, origin, rarity, price) can be shown or hidden, renamed and reordered the same way; untick them all and the products use the full width. Hidden filters still work in links such as the Malas menu item. Leave a menu or footer link label empty to hide that link.
 - **Placeholders in text:** order-page text can use `{name}`, `{email}`, `{phone}` and `{total}`.
 - **Layout:** show, hide or reorder the homepage sections.

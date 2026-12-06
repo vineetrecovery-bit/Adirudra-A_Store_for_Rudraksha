@@ -6,8 +6,9 @@ import { nowIst } from '../database/time.js';
 
 export const HEADING_FONTS = ['Cormorant Garamond', 'Playfair Display', 'EB Garamond', 'Lora', 'Cinzel', 'Marcellus', 'DM Serif Display', 'Libre Baskerville'];
 export const BODY_FONTS = ['Inter', 'DM Sans', 'Lato', 'Mulish', 'Nunito Sans', 'Poppins', 'Source Sans 3', 'Work Sans'];
-export const TRUST_ICONS = ['shield', 'truck', 'return', 'card', 'star', 'leaf', 'gift', 'phone'];
-export const SECTION_IDS = ['trust', 'categories', 'featured', 'authenticity', 'faq'];
+export const SECTION_IDS = ['categories', 'featured', 'authenticity', 'faq'];
+// Home page sections that were removed; saved section lists that still name them are cleaned up.
+const RETIRED_SECTIONS = ['trust'];
 // Sort choices on the shop page. The ids are fixed (the shop knows how to sort by each one);
 // the admin picks which ones show, in what order, and what they're called. The first one shown is the default.
 export const SORT_OPTIONS = [
@@ -55,14 +56,6 @@ export const DEFAULTS = {
     image: 'assets/hero-rudraksha.jpg'
   },
   sections: SECTION_IDS.map((id) => ({ id, enabled: true })),
-  trust: {
-    items: [
-      { icon: 'shield', title: 'Lab certified', text: 'Certificate with every bead' },
-      { icon: 'truck', title: 'Free shipping', text: 'On every order across India' },
-      { icon: 'return', title: '7-day returns', text: "If it isn't right, send it back" },
-      { icon: 'card', title: 'Secure payment', text: 'UPI, cards & netbanking' }
-    ]
-  },
   categories: {
     kicker: 'Shop by form', title: 'Find your bead',
     intro: 'Wear it loose, strung as a mala for japa, or set in a pendant or bracelet for everyday wear.',
@@ -85,16 +78,18 @@ export const DEFAULTS = {
     ]
   },
   faq: {
-    kicker: 'Good to know', title: 'Shipping & returns',
+    kicker: 'Good to know', title: 'About Rudraksha',
     items: [
-      { q: 'How long does delivery take?', a: 'Orders ship within 1–2 working days and arrive in 3–7 days across India.' },
-      { q: 'What is the return policy?', a: 'Unworn items can be returned within 7 days of delivery for a full refund.' },
-      { q: 'How do I pay?', a: 'Pay securely online at checkout with UPI, cards, netbanking or wallets.' }
+      { q: 'How can I verify that my Rudraksha is genuine?', a: 'Every bead comes with a lab certificate and a unique verification number. Send us that number on WhatsApp or by email and we will confirm its record. On a natural bead the mukhis (lines) run unbroken from top to bottom, with no glue, joins or carved marks. Water or "sinking" tests are not reliable, so trust the lab report.' },
+      { q: 'Why do people wear Rudraksha?', a: 'Rudraksha means "the eye of Rudra" and is sacred to Lord Shiva. For centuries it has been worn by saints and householders alike for prayer, japa and meditation, and as a daily reminder of faith.' },
+      { q: 'What are the benefits of wearing Rudraksha?', a: 'In tradition, Rudraksha is believed to bring calm, focus and protection, and each mukhi is linked with its own deity and qualities. Many wearers find it helps them keep a steady mind in meditation and daily life. These are spiritual beliefs, not medical claims.' },
+      { q: 'Which mukhi should I wear?', a: 'Five Mukhi is the most common and is considered suitable for everyone. Other mukhis are chosen for a particular purpose or deity. Message us on WhatsApp and we will help you choose.' },
+      { q: 'How do I wear and care for it?', a: 'Wear it after bathing, ideally on a Monday, with a short prayer such as "Om Namah Shivaya". Take it off before sleeping and keep it away from soap, perfume and chemicals. Now and then, clean it with a soft brush and apply a drop of oil to keep it from drying out.' }
     ]
   },
   footer: {
     shopTitle: 'Shop', helpTitle: 'Help', contactTitle: 'Contact',
-    cartLabel: 'Your cart', authenticityLabel: 'Authenticity', faqLabel: 'Shipping & returns', whatsappLabel: 'WhatsApp us',
+    cartLabel: 'Your cart', authenticityLabel: 'Authenticity', faqLabel: 'About Rudraksha', whatsappLabel: 'WhatsApp us',
     about: 'Authentic, lab-certified Rudraksha from Nepal and Indonesia. Every bead is inspected, energised and shipped with its certificate.',
     copyright: 'Adirudra. All rights reserved.',
     note: 'Prices include GST'
@@ -110,7 +105,7 @@ export const DEFAULTS = {
     },
     product: {
       relatedKicker: 'You may also like', relatedTitle: 'Related pieces', taxNote: 'Inclusive of all taxes',
-      certified: 'Lab certificate included', inspected: 'Inspected for authenticity', shipping: 'Ships in 1–2 working days', returns: '7-day easy returns',
+      certified: 'Lab certificate included', inspected: 'Inspected for authenticity', shipping: 'Ships in 1–2 working days',
       askLabel: 'Ask about this bead on WhatsApp', notFoundTitle: 'Product not found', notFoundText: 'It may have sold out or the link is incorrect.'
     },
     cart: {
@@ -140,7 +135,7 @@ export const DEFAULTS = {
 };
 
 // ---------- Validation ----------
-const LIST_LIMITS = { 'trust.items': [1, 6], 'authenticity.steps': [1, 6], 'faq.items': [0, 12] };
+const LIST_LIMITS = { 'authenticity.steps': [1, 6], 'faq.items': [0, 12] };
 const LONG_TEXT = /^(lead|text|intro|about|description|a)$|Text(NoGateway)?$/;
 const NUMBERS = { 'theme.radius': [0, 24], 'featured.count': [3, 12] };
 
@@ -179,6 +174,7 @@ function clean(def, input, keyPath) {
   if (Array.isArray(def)) {
     if (keyPath === 'sections') {
       if (!Array.isArray(input)) throw new SiteError(keyPath, 'Sections must be a list.');
+      input = input.filter((s) => !RETIRED_SECTIONS.includes(s && s.id));
       const ids = input.map((s) => s && s.id);
       if (ids.length !== SECTION_IDS.length || SECTION_IDS.some((id) => !ids.includes(id))) throw new SiteError(keyPath, 'Sections list is incomplete.');
       return input.map((s) => ({ id: s.id, enabled: Boolean(s.enabled) }));
@@ -216,7 +212,6 @@ function clean(def, input, keyPath) {
   if (rulePath.startsWith('theme.colors.')) { if (!isColor(v)) throw new SiteError(keyPath, 'Use a colour like #2d211a.'); return v.toLowerCase(); }
   if (rulePath === 'theme.fonts.heading') { if (!HEADING_FONTS.includes(v)) throw new SiteError(keyPath, 'Choose a font from the list.'); return v; }
   if (rulePath === 'theme.fonts.body') { if (!BODY_FONTS.includes(v)) throw new SiteError(keyPath, 'Choose a font from the list.'); return v; }
-  if (key === 'icon') { if (!TRUST_ICONS.includes(v)) throw new SiteError(keyPath, 'Choose an icon from the list.'); return v; }
   if (/link$/i.test(key)) { if (!isLink(v)) throw new SiteError(keyPath, 'Use a page (shop.html), an anchor (#faq) or an https:// link.'); return v; }
   if (key === 'image' || key === 'logo') { if (!isImage(v)) throw new SiteError(keyPath, 'Upload an image or use an https:// image link.'); return v; }
   const max = LONG_TEXT.test(key) ? 600 : 140;
@@ -233,9 +228,20 @@ const RETIRED_LOGOS = ['assets/logo.svg', '/assets/logo.svg'];
 // ones. Other texts that still mention them are refused when the admin saves (see app.js), but are
 // kept when loading, so one stale word never resets the whole saved design.
 const RETIRED_TEXTS = new Map([
-  ['Free shipping on orders over {freeShippingOver} · Every bead lab certified', DEFAULTS.announcement.text],
-  ['On orders over {freeShippingOver}', DEFAULTS.trust.items[1].text]
+  ['Free shipping on orders over {freeShippingOver} · Every bead lab certified', DEFAULTS.announcement.text]
 ]);
+// The FAQ used to be about shipping, payment and returns; it is now about Rudraksha itself. Saved
+// copies of the old default heading, footer link and questions are upgraded (no returns or refunds
+// for now). Texts the admin wrote themselves are left alone.
+const OLD_FAQ_TITLES = ['Shipping & returns', 'Shipping & payment'];
+const OLD_FAQ_QUESTIONS = ['How long does delivery take?', 'What is the return policy?', 'How do I pay?', 'Do you offer cash on delivery?'];
+function retireReturns(site) {
+  if (OLD_FAQ_TITLES.includes(site.faq.title)) site.faq.title = DEFAULTS.faq.title;
+  if (OLD_FAQ_TITLES.includes(site.footer.faqLabel)) site.footer.faqLabel = DEFAULTS.footer.faqLabel;
+  const onlyOldDefaults = site.faq.items.length && site.faq.items.every((f) => OLD_FAQ_QUESTIONS.includes(f.q));
+  site.faq.items = onlyOldDefaults ? structuredClone(DEFAULTS.faq.items) : site.faq.items.filter((f) => f.q !== 'What is the return policy?');
+  return site;
+}
 const RETIRED_PLACEHOLDER = /\{(freeShippingOver|shippingFee|codFee)\}/;
 
 function retireTexts(value) {
@@ -258,7 +264,7 @@ export function findRetiredPlaceholder(value, keyPath = '') {
 
 export function validateSite(input) {
   try {
-    const value = retireTexts(clean(DEFAULTS, input, ''));
+    const value = retireReturns(retireTexts(clean(DEFAULTS, input, '')));
     if (RETIRED_LOGOS.includes(value.brand.logo)) value.brand.logo = DEFAULTS.brand.logo;
     return { value };
   } catch (err) {

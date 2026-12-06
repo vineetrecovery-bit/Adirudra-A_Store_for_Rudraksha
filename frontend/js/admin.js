@@ -8,7 +8,7 @@
   const date = (iso) => new Date(iso).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' });
 
   const STATUSES = ['pending', 'confirmed', 'shipped', 'delivered', 'cancelled'];
-  const PAYMENT_STATUSES = ['unpaid', 'paid', 'refunded'];
+  const PAYMENT_STATUSES = ['unpaid', 'paid']; // no refunds for now
   const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
   let orders = [];
@@ -46,7 +46,9 @@
     ($('#phone').value ? $('#password') : $('#phone')).focus();
   }
 
-  const TABS = ['orders', 'products', 'customers', 'site', 'settings'];
+  // 'site' is the Colours & fonts editor (the full website editor when ADMIN_EDITS_CONTENT=true).
+  // The Settings tab only exists when ADMIN_EDITS_CONTENT=true.
+  let TABS = ['orders', 'products', 'customers', 'site'];
   // The Website and Settings editors use this when the server says the session has ended.
   window.Admin = { showLogin };
 
@@ -195,7 +197,7 @@
       ${shippingPanel(o)}
       <form class="update-row" id="orderUpdate">
         <div class="field"><label for="uStatus">Status</label><select class="select" id="uStatus"${o.status === 'cancelled' ? ' disabled' : ''}>${STATUSES.map((s) => `<option value="${s}"${s === o.status ? ' selected' : ''}>${cap(s)}</option>`).join('')}</select></div>
-        <div class="field"><label for="uPay">Payment</label><select class="select" id="uPay">${PAYMENT_STATUSES.map((s) => `<option value="${s}"${s === o.paymentStatus ? ' selected' : ''}>${cap(s)}</option>`).join('')}</select></div>
+        <div class="field"><label for="uPay">Payment</label><select class="select" id="uPay">${[...new Set([...PAYMENT_STATUSES, o.paymentStatus])].map((s) => `<option value="${s}"${s === o.paymentStatus ? ' selected' : ''}>${cap(s)}</option>`).join('')}</select></div>
         <div class="field" style="flex:2"><label for="uNote">Note (e.g. tracking number)</label><input class="input" id="uNote" maxlength="300"></div>
         <button class="button button--dark" type="submit">Update</button>
       </form>
@@ -401,6 +403,11 @@
 
     try {
       const me = await fetch('/api/admin/me', { credentials: 'same-origin' }).then((r) => r.json());
+      if (me.editsContent) {
+        TABS = [...TABS, 'settings'];
+        $('[data-tab="settings"]').hidden = false;
+        $('#siteTab').textContent = 'Website';
+      }
       if (!me.enabled) { showLogin('No admin account is set up. Set ADMIN_PHONE and ADMIN_PASSWORD in your .env file and restart the server.'); return; }
       if (me.admin) showApp();
       else showLogin(me.signedIn ? 'You are signed in with a customer account. Sign in with the admin account to continue.' : '');

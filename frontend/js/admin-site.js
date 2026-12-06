@@ -17,7 +17,7 @@
   let saved = null;      // last published settings
   let draft = null;      // what the editor shows
   let defaults = null;
-  let options = { headingFonts: [], bodyFonts: [], icons: [] };
+  let options = { headingFonts: [], bodyFonts: [] };
   let history = [];
   let initialised = false;
   const openGroups = new Set(['theme']);
@@ -61,7 +61,11 @@
   const area = (path, label, extra = {}) => ({ type: 'textarea', path, label, ...extra });
   const color = (key, label, hint) => ({ type: 'color', path: `theme.colors.${key}`, label, hint });
 
-  const GROUPS = () => [
+  // For now the admin can only change colours and fonts. The server says whether editing the website's
+  // text, images, sections and version history is allowed (ADMIN_EDITS_CONTENT=true in .env).
+  let contentEditing = false;
+  const GROUPS = () => ALL_GROUPS().filter((g) => contentEditing || g.id === 'theme');
+  const ALL_GROUPS = () => [
     { id: 'theme', title: 'Colours & fonts', fields: [
       { type: 'presets' },
       color('paper', 'Page background'),
@@ -103,10 +107,6 @@
       text('hero.secondaryLink', 'Second link target')
     ] },
     { id: 'sections', title: 'Homepage sections (order & visibility)', fields: [{ type: 'sections' }] },
-    { id: 'trust', title: 'Trust badges', fields: [
-      { type: 'list', path: 'trust.items', min: 1, max: 6, addLabel: 'Add badge', newItem: { icon: 'star', title: 'New badge', text: 'Short description' }, itemLabel: (it) => it.title,
-        item: [{ type: 'select', key: 'icon', label: 'Icon', options: () => options.icons }, { type: 'text', key: 'title', label: 'Title' }, { type: 'text', key: 'text', label: 'Text' }] }
-    ] },
     { id: 'categories', title: 'Shop-by-category section', fields: [
       text('categories.kicker', 'Small heading'), text('categories.title', 'Heading'), area('categories.intro', 'Intro'),
       text('categories.labels.looseBead', 'Loose beads tile'), text('categories.labels.mala', 'Malas tile'),
@@ -132,7 +132,7 @@
       area('footer.about', 'About text'), text('footer.copyright', 'Copyright line (after © year)'), text('footer.note', 'Small note (right side)'),
       { type: 'note', text: 'Column headings and links. The Shop column uses the category names from "Shop-by-category section". Leave a link label empty to hide it.' },
       text('footer.shopTitle', 'Shop column heading'), text('footer.helpTitle', 'Help column heading'), text('footer.contactTitle', 'Contact column heading'),
-      text('footer.cartLabel', '"Your cart" link'), text('footer.authenticityLabel', '"Authenticity" link'), text('footer.faqLabel', '"Shipping & returns" link'),
+      text('footer.cartLabel', '"Your cart" link'), text('footer.authenticityLabel', '"Authenticity" link'), text('footer.faqLabel', '"About Rudraksha" (FAQ) link'),
       text('footer.whatsappLabel', '"WhatsApp us" link')
     ] },
     { id: 'pageShop', title: 'Shop page', fields: [
@@ -147,7 +147,7 @@
     { id: 'pageProduct', title: 'Product page', fields: [
       text('pages.product.taxNote', 'Note under the price'),
       text('pages.product.certified', 'Assurance: certified products'), text('pages.product.inspected', 'Assurance: other products'),
-      text('pages.product.shipping', 'Assurance: shipping'), text('pages.product.returns', 'Assurance: returns'), text('pages.product.askLabel', 'WhatsApp question link'),
+      text('pages.product.shipping', 'Assurance: shipping'), text('pages.product.askLabel', 'WhatsApp question link'),
       text('pages.product.relatedKicker', 'Related: small heading'), text('pages.product.relatedTitle', 'Related: heading'),
       text('pages.product.notFoundTitle', 'Not found: heading'), area('pages.product.notFoundText', 'Not found: text', { rows: 2 })
     ] },
@@ -192,7 +192,7 @@
   const FILTER_NAMES = {
     search: 'Search box', type: 'Type (bead, mala, bracelet, pendant)', origin: 'Origin (Nepal, Indonesia…)', rarity: 'Rarity', price: 'Price range (min–max)'
   };
-  const SECTION_NAMES = { trust: 'Trust badges', categories: 'Shop by category', featured: 'Featured products', authenticity: 'Authenticity', faq: 'FAQ' };
+  const SECTION_NAMES = { categories: 'Shop by category', featured: 'Featured products', authenticity: 'Authenticity', faq: 'FAQ' };
 
   // ---------- Field rendering ----------
   function fieldHtml(f, path = f.path) {
@@ -453,7 +453,7 @@
     panel.innerHTML = '<p class="muted" style="padding:20px">Loading…</p>';
     try {
       const r = await api('/site');
-      saved = clone(r.site); draft = clone(r.site); defaults = r.defaults; history = r.history; options = r.options;
+      saved = clone(r.site); draft = clone(r.site); defaults = r.defaults; history = r.history; options = r.options; contentEditing = Boolean(r.editsContent);
     } catch (err) {
       const msg = err.status === 404
         ? '<strong>The website editor is not running on the server yet.</strong><br>Restart the server so it loads the latest code: in the terminal running it, press <kbd>Ctrl</kbd>+<kbd>C</kbd>, run <code>npm start</code>, then reload this page.'

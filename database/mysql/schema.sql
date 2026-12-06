@@ -74,7 +74,7 @@ CREATE TABLE IF NOT EXISTS orders (
   token               VARCHAR(64)   NOT NULL,               -- private link for the order page
   status              VARCHAR(20)   NOT NULL,               -- pending, confirmed, shipped, delivered, cancelled
   payment_method      VARCHAR(20)   NOT NULL,               -- upi (online through Razorpay)
-  payment_status      VARCHAR(20)   NOT NULL,               -- unpaid, paid, refunded
+  payment_status      VARCHAR(20)   NOT NULL,               -- unpaid, paid (older rows may say refunded)
   razorpay_order_id   VARCHAR(64)   NULL,
   razorpay_payment_id VARCHAR(64)   NULL,
 

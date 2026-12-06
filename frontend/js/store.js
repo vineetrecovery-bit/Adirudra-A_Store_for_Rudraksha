@@ -279,7 +279,7 @@
         <div><h3 data-site="footer.helpTitle">Help</h3><ul>
           <li><a href="cart.html" data-site="footer.cartLabel" data-site-hide-empty>Your cart</a></li>
           <li><a href="index.html#authenticity" data-site="footer.authenticityLabel" data-site-hide-empty>Authenticity</a></li>
-          <li><a href="index.html#faq" data-site="footer.faqLabel" data-site-hide-empty>Shipping &amp; returns</a></li>
+          <li><a href="index.html#faq" data-site="footer.faqLabel" data-site-hide-empty>About Rudraksha</a></li>
         </ul></div>
         <div><h3 data-site="footer.contactTitle">Contact</h3><ul>
           ${CONFIG.email ? `<li><a href="mailto:${esc(CONFIG.email)}">${esc(CONFIG.email)}</a></li>` : ''}
